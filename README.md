@@ -71,3 +71,7 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 The first command tests the model in a temporary directory. The second also runs an isolated AppKit build in an active macOS desktop session. It tests relaunching, window visibility, layout persistence, and opening a test document. A shortcut test briefly registers two available key combinations and releases them. It sends no global keystrokes.
 
 See the [design and test plan](SPEC.md) for implementation details.
+
+## Contributors
+
+[rayout](https://github.com/rayout) · [OpenAI Codex](https://github.com/codex)

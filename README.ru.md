@@ -92,3 +92,7 @@ open ./Apsio.app
 Для ручной проверки на временной раскладке после оконных тестов выполните `open -n .build/WindowTests.app --args --manual-settings`. Закройте её через ⌘Q для удаления тестовых данных.
 
 [Спецификация и план проверки](SPEC.md)
+
+## Участники проекта
+
+[rayout](https://github.com/rayout) · [OpenAI Codex](https://github.com/codex)
