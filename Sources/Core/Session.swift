@@ -16,14 +16,20 @@ enum FolderAction: Equatable {
 final class Session: ObservableObject {
     static let all = "all"
     static let recent = "recent"
+    static let suggestions = "suggestions"
     var columns: Int { preferences.desktop.columns }
     var rows: Int { preferences.desktop.rows }
     var pageSize: Int { columns * rows }
     var readOnly: Bool { locked || preferences.desktop.locked }
     var atHome: Bool { !searching && group == Layout.home }
-    var catalogView: Bool { group == Self.all || group == Self.recent }
-    var favoriteIDs: [String] { (layout.favorites ?? []).filter { apps[$0] != nil } }
-    var maxNamedPage: Int { atHome ? (layout.pages?.keys.max() ?? 0) : 0 }
+    var catalogView: Bool { group == Self.all || group == Self.recent || group == Self.suggestions }
+    var rareSection: Bool { group == Layout.rare || group == Self.suggestions }
+    private var counts: [String: Int] = [:]
+    var manualCount: Int { counts[Layout.rare] ?? 0 }
+    var itemCount: Int { searching || catalogView ? items.count : (counts[group] ?? 0) }
+    private(set) var favoriteIDs: [String] = []
+    private var lastNamedPage = 0
+    var maxNamedPage: Int { atHome ? lastNamedPage : 0 }
     func pageTitle(_ number: Int) -> String {
         if atHome, let name = layout.pages?[number] { return name }
         return t(.page, String(number + 1))
@@ -38,24 +44,35 @@ final class Session: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var group = Layout.home
     @Published private(set) var page = 0
-    @Published private(set) var selection: String?
+    // Arrow keys within one page only affect the cursor, its hint and the selected cells.
+    @MainActor
+    final class Cursor: ObservableObject {
+        @Published fileprivate(set) var id: String?
+    }
+    let cursor = Cursor()
+    private(set) var selection: String? {
+        get { cursor.id }
+        set { if cursor.id != newValue { cursor.id = newValue } }
+    }
     @Published var focusRequest = 0
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
-            marked = []
-            if oldValue.isEmpty { previousPage = page }
+            if !marked.isEmpty { marked = [] }
+            if !searching { previousPage = page }
             updateSearchResults()
-            page = query.isEmpty ? min(previousPage, pageCount - 1) : 0
-            selection = searching ? grid.first : nil
+            let nextPage = searching ? 0 : min(previousPage, pageCount - 1)
+            if page != nextPage { page = nextPage }
+            selection = searching ? searchResults.first : nil
         }
     }
     @Published var editing: FolderAction?
     @Published var draft = ""
     @Published var decoration = FolderStyle()
+    @Published private(set) var importingPicture: Task<Void, Never>?
     @Published private(set) var marked: Set<String> = []
-    @Published private var previous: [Layout] = []
-    @Published private var following: [Layout] = []
+    private var previous: [Layout] = []
+    private var following: [Layout] = []
     @Published var loginEnabled = false
     @Published var loginMessage: Phrase?
     @Published var recording = false
@@ -71,12 +88,53 @@ final class Session: ObservableObject {
     var openDocuments: ([URL], Installed, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
     var canUndo: Bool { !readOnly && !previous.isEmpty }
     var canRedo: Bool { !readOnly && !following.isEmpty }
-    var orderedSelection: [String] { items.filter(marked.contains) }
+    var orderedSelection: [String] { marked.isEmpty ? [] : items.filter(marked.contains) }
     var shortcutName: String { preferences.desktop.hotkey.display(strings) }
-    var recentIDs: [String] {
-        let since = Date().addingTimeInterval(-30 * 24 * 3600)
-        return sorted.filter { ($0.added ?? .distantPast) >= since }
-            .sorted { ($0.added ?? .distantPast) > ($1.added ?? .distantPast) }.map(\.id)
+    private var dates: AppDates
+    var runningBundles: () -> Set<String> = { [] }
+    @Published private(set) var recentIDs: [String] = []
+    @Published private(set) var suggestedIDs: [String] = []
+
+    private func rebuildSections() {
+        let lists = dates.sections(sorted, layout: layout, preferences: preferences, now: Date())
+        let running = lists.suggestions.isEmpty ? [] : runningBundles()
+        let candidates = lists.suggestions.filter { id in
+            guard let app = apps[id] else { return false }
+            return !running.contains(app.bundle)
+        }
+        if recentIDs != lists.recent { recentIDs = lists.recent }
+        if suggestedIDs != candidates { suggestedIDs = candidates }
+    }
+
+    private func didOpen(_ app: Installed) {
+        dates.opened(app, at: Date())
+        rebuildSections()
+        hide()
+        reset()
+    }
+
+    func dateLabel(_ id: String) -> String? {
+        guard !searching, let app = apps[id] else { return nil }
+        switch group {
+        case Self.suggestions: return dates.lastUse(app).map { $0.formatted(dateStyle) }
+        case Self.recent: return dates.added(app).map { $0.formatted(dateStyle) }
+        default: return nil
+        }
+    }
+
+    private var dateStyle: Date.FormatStyle {
+        Date.FormatStyle().day().month(.abbreviated).year(.twoDigits).locale(Locale(identifier: strings.language.rawValue))
+    }
+
+    func openSection(_ id: String) {
+        if id == Layout.rare || id == Self.recent { refreshIfNeeded() }
+        if id == Layout.rare {
+            if rareSection { go(group) }
+            else {
+                go(Self.suggestions)
+                if suggestedIDs.isEmpty && manualCount > 0 { go(Layout.rare) }
+            }
+        } else { go(id) }
     }
     struct Notice {
         let key: Phrase
@@ -89,9 +147,19 @@ final class Session: ObservableObject {
     @Published var preferences: Preferences {
         didSet {
             guard preferences != oldValue else { return }
+            contentVersion &+= 1
+            if preferences.recentDays != oldValue.recentDays || preferences.rareDays != oldValue.rareDays {
+                rebuildSections()
+                if !searching && (group == Self.recent || group == Self.suggestions) {
+                    page = 0
+                    clearSelection()
+                }
+            }
             if preferences.language != oldValue.language {
                 strings = Strings(preferences.language)
                 localizeCatalog(sorted)
+                cachedFolders = nil
+                rebuildSections()
                 updateSearchResults()
                 page = min(page, pageCount - 1)
                 if searching { selection = grid.first }
@@ -138,6 +206,7 @@ final class Session: ObservableObject {
     func toggleSettings() {
         guard editing == nil else { return }
         showingSettings.toggle()
+        if pane == .dockApps { pane = .general }
         recording = false
         keyIssue = nil
         if showingSettings && !shortcutEnabled {
@@ -156,109 +225,219 @@ final class Session: ObservableObject {
         self.preferences = preferences
         strings = Strings(preferences.language)
         self.store = store
+        dates = AppDates(store: store)
         self.open = open
         load(catalog)
     }
 
-    var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private(set) var searching = false
     var canArrange: Bool { !readOnly && !searching && !catalogView }
-    var section: String { layout.path(to: group).first ?? Layout.home }
+    var section: String { group == Self.suggestions ? Layout.rare : (path(to: group).first ?? Layout.home) }
+
+    // Only the validated layout is persisted. Reuse its presentation data across keystrokes,
+    // mouse moves and page changes rather than traversing every folder for each visible icon.
+    private(set) var contentVersion = 0
+    private var allIDs: [String] = []
+    private var visible: [String: [String]] = [:]
+    private var parents: [String: String] = [:]
+    private var cachedFolders: [String]?
+    private var searchIndex: SearchIndex?
     var folders: [String] {
-        layout.titles.keys.sorted { pathTitle($0).localizedStandardCompare(pathTitle($1)) == .orderedAscending }
+        if let cachedFolders { return cachedFolders }
+        let ids = layout.titles.keys.map { ($0, pathTitle($0)) }.sorted {
+            let comparison = $0.1.localizedStandardCompare($1.1)
+            return comparison == .orderedSame ? $0.0 < $1.0 : comparison == .orderedAscending
+        }.map(\.0)
+        cachedFolders = ids
+        return ids
     }
-    // Resolve once per query or catalog/layout edit. The grid and its menus ask for items repeatedly.
+
+    private func indexLayout(rebuildTree: Bool) {
+        contentVersion &+= 1
+        favoriteIDs = (layout.favorites ?? []).filter { apps[$0] != nil }
+        lastNamedPage = layout.pages?.keys.max() ?? 0
+        guard rebuildTree else { return }
+        cachedFolders = nil
+        parents.removeAll(keepingCapacity: true)
+        parents.reserveCapacity(layout.identifiers.count + layout.titles.count)
+        visible = layout.contents.mapValues { items in
+            items.filter { apps[$0] != nil || layout.titles[$0] != nil || Layout.isGap($0) }
+        }
+        for (parent, children) in layout.contents {
+            for id in children { parents[id] = parent }
+        }
+        counts = visible.mapValues { items in
+            items.reduce(into: 0) { count, id in if !Layout.isGap(id) { count += 1 } }
+        }
+    }
+
+    func parent(of id: String) -> String? { parents[id] }
+    func path(to id: String) -> [String] {
+        var path = [id]
+        while let parent = parents[path.last!] { path.append(parent) }
+        return path.reversed()
+    }
+
+    func canMove(_ item: String, to group: String) -> Bool {
+        guard parents[item] != nil, layout.contents[group] != nil else { return false }
+        if layout.titles[item] == nil { return true }
+        var node: String? = group
+        while let id = node {
+            if item == id { return false }
+            node = parents[id]
+        }
+        return true
+    }
+
+    func discardSearchCache() {
+        searchIndex = nil
+        cachedFolders = nil
+    }
+
     private func updateSearchResults() {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { searchResults = []; return }
-        let english = term.replacingOccurrences(of: "colour", with: "color", options: .caseInsensitive)
-        var exact: [String] = [], prefix: [String] = [], partial: [String] = []
-        func add(_ id: String, name: String, alias: String = "", alternatives: [String] = []) {
-            if name.localizedCaseInsensitiveCompare(term) == .orderedSame ||
-                alias.localizedCaseInsensitiveCompare(english) == .orderedSame ||
-                alternatives.contains(where: { $0.localizedCaseInsensitiveCompare(term) == .orderedSame }) {
-                exact.append(id)
-            } else if name.range(of: term, options: [.anchored, .caseInsensitive]) != nil ||
-                        alias.range(of: english, options: [.anchored, .caseInsensitive]) != nil {
-                prefix.append(id)
-            } else {
-                partial.append(id)
-            }
-        }
-        for item in sorted where item.matches(term, english: english) {
-            add(item.id, name: item.name, alias: item.englishName, alternatives: Array(item.names.values))
-        }
-        for id in folders where label(id).localizedStandardContains(term) {
-            add(id, name: label(id))
-        }
-        searchResults = exact + prefix + partial
+        searching = !term.isEmpty
+        guard searching else { searchResults = []; return }
+        let index = searchIndex ?? SearchIndex(sorted)
+        searchIndex = index
+        searchResults = index.results(for: term, folders: folders, label: label)
     }
 
     var items: [String] {
         if searching { return searchResults }
-        if group == Self.all { return sorted.map(\.id) }
+        if group == Self.all { return allIDs }
         if group == Self.recent { return recentIDs }
+        if group == Self.suggestions { return suggestedIDs }
         return children(group)
     }
     var pageCount: Int { max(1 + maxNamedPage, (items.count + pageSize - 1) / pageSize) }
     var grid: [String] { Array(items.dropFirst(page * pageSize).prefix(pageSize)) }
 
     func children(_ id: String) -> [String] {
-        layout.contents[id, default: []].filter { apps[$0] != nil || layout.titles[$0] != nil || Layout.isGap($0) }
+        visible[id] ?? []
     }
 
     func label(_ id: String) -> String { apps[id]?.name ?? layout.title(id, strings: strings) }
-    func pathTitle(_ id: String) -> String { layout.path(to: id).map(label).joined(separator: "  ›  ") }
+    func pathTitle(_ id: String) -> String { path(to: id).map(label).joined(separator: "  ›  ") }
 
     private func localizeCatalog(_ catalog: [Installed]) {
-        sorted = Catalog.localized(catalog, for: strings.language)
-        apps = Dictionary(uniqueKeysWithValues: sorted.map { ($0.id, $0) })
+        setCatalog(Catalog.localized(catalog, for: strings.language))
+    }
+
+    private func setCatalog(_ localized: [Installed]) {
+        sorted = localized
+        apps = Dictionary(uniqueKeysWithValues: localized.lazy.map { ($0.id, $0) })
+        allIDs = localized.map(\.id)
+        searchIndex = nil
     }
 
     func load(_ catalog: [Installed]) {
-        let before = layout
-        localizeCatalog(catalog)
-        lastScan = Date()
-        do {
-            layout = try store.load(sorted)
-            locked = false
-            notice = nil
-        } catch {
-            // Search and launch stay available when the layout cannot be written.
-            layout = .initial(sorted)
-            locked = true
-            notice = Notice(key: .locked)
-        }
-        updateSearchResults()
-        if before != layout { previous = []; following = [] }
-        marked = []
-        if !catalogView && layout.contents[group] == nil { group = Layout.home }
-        page = min(page, pageCount - 1)
-        selection = nil
+        scanTask?.cancel()
+        scanTask = nil
+        applyCatalog(Catalog.localized(catalog, for: strings.language), preservingContext: false, reloadLayout: true)
     }
 
-    var rescan: () -> [Installed] = { Catalog.scan() }
-    func refresh() { load(rescan()) }
+    private func applyCatalog(_ localized: [Installed], preservingContext: Bool, reloadLayout: Bool) {
+        let before = layout
+        let previousSelection = selection
+        let needsLayout = reloadLayout || locked || localized.count != apps.count ||
+            localized.contains { apps[$0.id]?.bundle != $0.bundle }
+        lastScan = Date()
+        if !needsLayout && localized == sorted {
+            rebuildSections()
+        } else {
+            setCatalog(localized)
+            if needsLayout {
+                do {
+                    // Read the latest layout here, after the scan. Edits made while scanning win.
+                    layout = try store.load(sorted)
+                    if !preservingContext || locked { notice = nil }
+                    locked = false
+                } catch {
+                    // Search and launch stay available when the layout cannot be written.
+                    layout = .initial(sorted)
+                    locked = true
+                    notice = Notice(key: .locked)
+                }
+                indexLayout(rebuildTree: true)
+                if before != layout { previous = []; following = [] }
+            } else {
+                contentVersion &+= 1
+            }
+            dates.observe(sorted, now: lastScan)
+            rebuildSections()
+            updateSearchResults()
+        }
+        if !catalogView && layout.contents[group] == nil { group = Layout.home }
+        if page >= pageCount { page = pageCount - 1 }
+        guard preservingContext else { clearSelection(); return }
+        if !marked.isEmpty {
+            let remaining = marked.intersection(items)
+            if remaining != marked { marked = remaining }
+        }
+        if let previousSelection, items.contains(previousSelection) {
+            if !grid.contains(previousSelection) { reveal(previousSelection) }
+        } else if previousSelection != nil || searching {
+            selection = searching ? grid.first : nil
+        }
+    }
+
+    var rescan: @Sendable () -> [Installed] = { Catalog.scan() }
+    private(set) var scanTask: Task<Void, Never>?
+    private var reloadRequested = false
+
+    func refreshIfNeeded(now: Date = Date()) {
+        if now.timeIntervalSince(lastScan) > 60 { refresh(manual: false) }
+    }
+
+    func refresh(manual: Bool = true) {
+        if scanTask != nil {
+            if manual { reloadRequested = true }
+            return
+        }
+        reloadRequested = manual
+        let language = strings.language
+        let scan = rescan
+        let worker = Task.detached(priority: manual ? .userInitiated : .utility) {
+            let catalog = scan()
+            return (catalog, Catalog.localized(catalog, for: language))
+        }
+        scanTask = Task { [weak self] in
+            let (catalog, localized) = await worker.value
+            guard let self, !Task.isCancelled else { return }
+            self.scanTask = nil
+            let current = self.strings.language
+            let result = current == language ? localized : Catalog.localized(catalog, for: current)
+            self.applyCatalog(result, preservingContext: true, reloadLayout: self.reloadRequested)
+        }
+    }
+
+    // A reset starts a new presentation, even when the previous page was still moving.
+    @Published private(set) var presentation = 0
 
     func reset(checkForUpdates: Bool = false) {
+        presentation += 1
         cancel()
         go(Layout.home)
-        if checkForUpdates && Date().timeIntervalSince(lastScan) > 60 { refresh() }
+        if checkForUpdates { refreshIfNeeded() }
     }
 
     func go(_ destination: String) {
-        guard destination == Self.all || destination == Self.recent || layout.contents[destination] != nil else { return }
-        marked = []
-        query = ""
-        group = destination
-        page = 0
+        guard [Self.all, Self.recent, Self.suggestions].contains(destination) ||
+              layout.contents[destination] != nil else { return }
+        if !marked.isEmpty { marked = [] }
+        if !query.isEmpty { query = "" }
+        if destination == Self.suggestions || destination == Self.recent { rebuildSections() }
+        if group != destination { group = destination }
+        if page != 0 { page = 0 }
         selection = nil
-        hovering = nil
-        if !locked { notice = nil }
+        if hovering != nil { hovering = nil }
+        if !locked && notice != nil { notice = nil }
     }
 
     func showPage(_ number: Int) {
         guard (0..<pageCount).contains(number) else { return }
-        page = number
+        if page != number { page = number }
         selection = nil
     }
 
@@ -267,7 +446,7 @@ final class Session: ObservableObject {
         else if editing != nil { cancel() }
         else if !marked.isEmpty { clearSelection() }
         else if !query.isEmpty { query = "" }
-        else if let parent = layout.parent(of: group) {
+        else if let parent = parent(of: group) {
             let child = group
             go(parent)
             reveal(child)
@@ -283,7 +462,7 @@ final class Session: ObservableObject {
         let step = index == nil || by >= 0 ? 1 : -1
         while list.indices.contains(next), Layout.isGap(list[next]) { next += step }
         guard list.indices.contains(next) else { return }
-        page = next / pageSize
+        if page != next / pageSize { page = next / pageSize }
         selection = list[next]
     }
 
@@ -302,8 +481,7 @@ final class Session: ObservableObject {
             guard let self else { return }
             self.busy = false
             if success {
-                self.hide()
-                self.reset()
+                self.didOpen(app)
             } else {
                 self.notice = Notice(key: .launchFailed, context: app.name)
             }
@@ -324,9 +502,13 @@ final class Session: ObservableObject {
                     following.removeAll()
                 }
             }
-            marked = []
+            if !marked.isEmpty { marked = [] }
+            let treeChanged = next.contents != layout.contents || next.titles != layout.titles ||
+                next.customUtilitiesTitle != layout.customUtilitiesTitle
             layout = next
-            updateSearchResults()
+            indexLayout(rebuildTree: treeChanged)
+            rebuildSections()
+            if treeChanged { updateSearchResults() }
             if !catalogView && next.contents[group] == nil { group = Layout.home }
             notice = nil
             selection = nil
@@ -342,8 +524,45 @@ final class Session: ObservableObject {
         begin(.create(parent: canArrange ? group : Layout.home, items: orderedSelection))
     }
 
+    func selectIcon(_ artwork: FolderArtwork? = nil, symbol: String = "") {
+        guard !readOnly, let editing, importingPicture == nil else { return }
+        switch editing {
+        case .create, .rename: break
+        default: return
+        }
+        decoration = FolderStyle(color: decoration.color, symbol: artwork == nil ? String(symbol.suffix(1)) : "",
+                                 artwork: artwork)
+        if let key = notice?.key, [.invalidPicture, .largePicture, .largeLayout].contains(key) { notice = nil }
+    }
+
+    func importPicture(_ url: URL) {
+        guard !readOnly, let editing, importingPicture == nil else { return }
+        switch editing {
+        case .create, .rename: break
+        default: return
+        }
+        notice = nil
+        let decode = Task.detached(priority: .userInitiated) { try FolderPicture(file: url) }
+        importingPicture = Task { [weak self] in
+            let result = await decode.result
+            guard let self, !Task.isCancelled, self.editing == editing else { return }
+            self.importingPicture = nil
+            switch result {
+            case .success(let image): self.selectIcon(.picture(image))
+            case .failure(let error): self.notice = Notice(key: (error as? Issue)?.key ?? .invalidPicture)
+            }
+        }
+    }
+
+    private func stopPictureImport() {
+        guard let importingPicture else { return }
+        importingPicture.cancel()
+        self.importingPicture = nil
+    }
+
     func begin(_ action: FolderAction) {
         guard !readOnly, !showingSettings else { return }
+        stopPictureImport()
         notice = nil
         editing = action
         decoration = FolderStyle()
@@ -357,25 +576,26 @@ final class Session: ObservableObject {
     }
 
     func cancel() {
-        editing = nil
-        draft = ""
-        if !locked { notice = nil }
+        stopPictureImport()
+        if editing != nil { editing = nil }
+        if !draft.isEmpty { draft = "" }
+        if !locked && notice != nil { notice = nil }
     }
 
     func submit() {
-        guard let action = editing else { return }
+        guard let action = editing, importingPicture == nil else { return }
         let name = draft
         var newID: String?
         let saved = commit { next in
             switch action {
             case .create(let parent, let items):
                 let id = try next.create(name, in: parent, items: items)
-                next.decorate(id, decoration)
+                try next.decorate(id, decoration)
                 newID = id
             case .namePage(let number): try next.namePage(number, name)
             case .rename(let id):
-                try next.rename(id, to: name)
-                next.decorate(id, decoration)
+                if name != label(id) { try next.rename(id, to: name) }
+                try next.decorate(id, decoration)
             case .dissolve(let id): try next.dissolve(id)
             }
         }
@@ -385,7 +605,7 @@ final class Session: ObservableObject {
                 go(Layout.home)
                 showPage(number)
             }
-            if let newID, let parent = layout.parent(of: newID) {
+            if let newID, let parent = parent(of: newID) {
                 go(parent)
                 reveal(newID)
             }
@@ -412,14 +632,14 @@ final class Session: ObservableObject {
 
     func drop(_ item: String, on target: Destination) {
         hovering = nil
-        guard !readOnly, !modal, layout.parent(of: item) != nil else { return }
+        guard !readOnly, !modal, parent(of: item) != nil else { return }
         let ids = batch(item)
         switch target {
         case .slot(let slot):
             guard canArrange else { return }
             if commit({ try $0.place(ids, in: group, at: slot, visible: items) }) { reveal(item) }
         case .group(let folder):
-            guard layout.parent(of: item) != folder else { return }
+            guard parent(of: item) != folder else { return }
             move(item, into: folder, at: .first)
         case .center(let other):
             guard !ids.contains(other) else { return }
@@ -452,7 +672,10 @@ extension Session {
         marked.contains(id) ? orderedSelection : [id]
     }
 
-    func clearSelection() { marked = []; selection = nil }
+    func clearSelection() {
+        if !marked.isEmpty { marked = [] }
+        selection = nil
+    }
 
     func mark(_ id: String, range: Bool = false) {
         guard !readOnly, !modal, !Layout.isGap(id) else { return }
@@ -467,7 +690,7 @@ extension Session {
     }
 
     func locate(_ id: String) {
-        guard let parent = layout.parent(of: id) else { return }
+        guard let parent = parent(of: id) else { return }
         go(parent)
         reveal(id)
     }
@@ -508,7 +731,7 @@ extension Session {
         openDocuments(urls, app) { [weak self] success in
             guard let self else { return }
             self.busy = false
-            if success { self.hide(); self.reset() }
+            if success { self.didOpen(app) }
             else { self.notice = Notice(key: .dropFailed, context: app.name) }
         }
         return true

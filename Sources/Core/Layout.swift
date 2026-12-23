@@ -8,17 +8,13 @@ struct Issue: LocalizedError {
     var errorDescription: String? { message }
 }
 
-struct FolderStyle: Equatable, Codable {
-    var color: Accent?
-    var symbol = ""
-}
-
 enum Accent: String, CaseIterable, Codable {
     case honey, lilac, sea, coral, sky, rose, lime
 }
 
 struct Layout: Codable, Equatable {
     static let home = "home", rare = "rare"
+    static let backupByteLimit = 16_000_000
     private(set) var version = 1
     private(set) var favorites: [String]?
     private(set) var pages: [Int: String]?
@@ -40,15 +36,15 @@ struct Layout: Codable, Equatable {
             }
         }
         for name in first { take(name, to: home) }
-        for name in ["Books", "Chess", "Clock"] { take(name, to: rare) }
-        let tools = remaining.filter { $0.url.path.hasPrefix("/System/Applications/Utilities/") }
+        let tools = remaining.filter { $0.id.hasPrefix("app:/System/Applications/Utilities/") }
         if !tools.isEmpty {
             let id = "folder:utilities"
             layout.titles[id] = "Утилиты"
             layout.contents[id] = tools.map(\.id)
             layout.contents[home]!.append(id)
         }
-        layout.contents[home]!.append(contentsOf: remaining.filter { !tools.contains($0) }.map(\.id))
+        let grouped = Set(tools.map(\.id))
+        layout.contents[home]!.append(contentsOf: remaining.lazy.map(\.id).filter { !grouped.contains($0) })
         layout.identifiers = Dictionary(uniqueKeysWithValues: apps.map { ($0.id, $0.bundle) })
         return layout
     }
@@ -94,7 +90,7 @@ struct Layout: Codable, Equatable {
               identifiers.keys.allSatisfy({ $0.hasPrefix("app:") }) else { throw error }
         let pinned = favorites ?? []
         guard Set(pinned).count == pinned.count, pinned.allSatisfy({ identifiers[$0] != nil }),
-              (styles ?? [:]).allSatisfy({ titles[$0.key] != nil && $0.value.symbol.count <= 1 }),
+              (styles ?? [:]).allSatisfy({ titles[$0.key] != nil && $0.value.valid }),
               (pages ?? [:]).allSatisfy({ (0..<1000).contains($0.key) && !$0.value.isEmpty && $0.value.count <= 50 })
         else { throw error }
         var pending = Array(roots), seen = Set<String>(), gaps = 0
@@ -207,11 +203,13 @@ extension Layout {
         pages = names.isEmpty ? nil : names
     }
 
-    mutating func decorate(_ id: String, _ style: FolderStyle) {
-        guard titles[id] != nil else { return }
+    mutating func decorate(_ id: String, _ style: FolderStyle) throws {
+        guard titles[id] != nil, styles?[id] != style else { return }
         var updated = styles ?? [:]
         updated[id] = style == FolderStyle() ? nil : style
         styles = updated.isEmpty ? nil : updated
+        // Refuse the edit before committing a bitmap that would prevent a portable backup.
+        if case .picture = style.artwork { _ = try backup() }
     }
 
     mutating func insertSpace(before item: String) {
@@ -285,12 +283,14 @@ extension Layout {
         copy.remap(mapping)
         try copy.validate()
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        return try encoder.encode(copy)
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        let data = try encoder.encode(copy)
+        guard data.count <= Self.backupByteLimit else { throw Issue(.largeLayout) }
+        return data
     }
 
     static func restoring(_ data: Data, apps: [Installed]) throws -> Layout {
-        guard data.count <= 16_000_000 else { throw Issue(.badBackup) }
+        guard data.count <= Self.backupByteLimit else { throw Issue(.badBackup) }
         var value = try JSONDecoder().decode(Layout.self, from: data)
         try value.validate()
         var available = Dictionary(grouping: apps, by: \.bundle)

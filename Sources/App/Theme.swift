@@ -3,6 +3,14 @@ import SwiftUI
 // The CLT distribution may lack the SwiftUI macro plug-in. Use the property wrapper directly.
 typealias ViewState<Value> = SwiftUI.State<Value>
 
+extension MotionOptions {
+    func animation(_ effect: MotionEffect, reduceMotion: Bool) -> Animation? {
+        let seconds = duration(effect, reduceMotion: reduceMotion)
+        guard seconds > 0 else { return nil }
+        return .timingCurve(0.24, 0.80, 0.28, 1, duration: seconds)
+    }
+}
+
 enum Theme {
     static func color(dark: Int, light: Int) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -88,13 +96,17 @@ struct Press: ButtonStyle {
 
 @MainActor
 enum Icons {
-    private static let cache = NSCache<NSString, NSImage>()
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        // Enough for two maximum-size pages and the favorites strip.
+        cache.countLimit = 144
+        return cache
+    }()
 
     static func image(_ app: Installed) -> NSImage {
         if let icon = cache.object(forKey: app.id as NSString) { return icon }
         let icon = NSWorkspace.shared.icon(forFile: app.url.path)
         icon.size = NSSize(width: 80, height: 80)
-        cache.countLimit = 300
         cache.setObject(icon, forKey: app.id as NSString)
         return icon
     }
@@ -104,7 +116,10 @@ enum Icons {
 
 
 extension Accent {
-    var swatch: Color { Theme.color(dark: light, light: deep) }
+    private static let palette = Dictionary(uniqueKeysWithValues: allCases.map {
+        ($0, Theme.color(dark: $0.light, light: $0.deep))
+    })
+    var swatch: Color { Self.palette[self] ?? Theme.gold }
 }
 
 extension Session {

@@ -22,7 +22,7 @@ final class LauncherWindow: NSWindow {
 
     override func miniaturize(_ sender: Any?) {
         if session.preferences.desktop.icons == .dockAndMenu { super.miniaturize(sender) }
-        else { orderOut(nil) }
+        else { session.hide() }
     }
 
     private func consumeShortcut(_ event: NSEvent) -> Bool {
@@ -60,7 +60,10 @@ final class LauncherWindow: NSWindow {
         if consumeShortcut(event) { return }
         if session.showingSettings {
             if event.type == .keyDown && Int(event.keyCode) == kVK_Escape {
-                if !event.isARepeat { session.toggleSettings() }
+                if !event.isARepeat {
+                    if session.pane == .dockApps { session.pane = .general }
+                    else { session.toggleSettings() }
+                }
                 return
             }
             return super.sendEvent(event)
@@ -140,6 +143,7 @@ final class LauncherWindow: NSWindow {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
     private(set) var window: LauncherWindow!
+    private(set) var content: LauncherContent!
     private(set) var session: Session!
     private(set) var statusItem: NSStatusItem?
     var hasMenuIcon: Bool { statusItem != nil }
@@ -147,17 +151,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
+    private(set) lazy var updates = UpdateChecker(defaults: defaults, fetch: WindowTests.latestRelease)
     #else
     private let defaults = UserDefaults.standard
+    private(set) lazy var updates = UpdateChecker(defaults: defaults)
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = Preferences(from: defaults)
         #if WINDOW_TESTS
         session = Session(store: WindowTests.store, catalog: WindowTests.catalog, preferences: preferences, open: WindowTests.open)
-        session.rescan = { WindowTests.catalog }
+        let testCatalog = WindowTests.catalog
+        session.rescan = { testCatalog }
         #else
         session = Session(store: .standard, catalog: Catalog.scan(), preferences: preferences, open: SystemActions.open)
+        session.runningBundles = {
+            Set(NSWorkspace.shared.runningApplications.compactMap { $0.isTerminated ? nil : $0.bundleIdentifier })
+        }
         #endif
 
         applyIconMode(preferences.desktop.icons)
@@ -169,17 +179,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.minSize = NSSize(width: Theme.width, height: Theme.height)
         window.collectionBehavior = [.fullScreenPrimary]
         window.isOpaque = false
-        session.hide = { [weak self] in self?.window.orderOut(nil) }
+        session.hide = { [weak self] in
+            self?.window.orderOut(nil)
+            self?.content.scheduleTrim()
+        }
         window.title = "Apsio"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.isRestorable = false
+        window.animationBehavior = .none
         setAppearance(preferences.theme)
         session.preferencesChanged = { [weak self] previous, next in
             guard let self else { return }
             next.save(to: self.defaults)
+            if previous.automaticUpdateChecks != next.automaticUpdateChecks {
+                self.updates.setAutomatic(next.automaticUpdateChecks)
+            }
             if previous.theme != next.theme { self.setAppearance(next.theme) }
             if previous.language != next.language || previous.desktop.hotkey != next.desktop.hotkey { self.setupMenus() }
             if previous.desktop.icons != next.desktop.icons { self.applyIconMode(next.desktop.icons) }
@@ -200,10 +217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         session.openDocuments = { urls, item, done in SystemActions.launch(urls, using: item, completion: done) }
         #endif
         SystemActions.login(nil, session: session)
-        let view = NSHostingView(rootView: LauncherView(session: session, sessionPointer: window.pointer))
-        view.safeAreaRegions = []
-        view.sizingOptions = []
-        window.contentView = view
+        content = LauncherContent(window: window, session: session, pointer: window.pointer, updates: updates)
+        content.prepare()
         window.setContentSize(NSSize(width: Theme.width, height: Theme.height))
         window.center()
         setupMenus()
@@ -221,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         #endif
         show()
+        updates.setAutomatic(preferences.automaticUpdateChecks)
         if preferences.fullscreen {
             DispatchQueue.main.async { [weak session] in session?.requestFullscreen(true) }
         }
@@ -239,9 +255,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func windowWillClose(_ notification: Notification) {
         window.pointer.cancel(session)
         if session.showingSettings { session.toggleSettings() }
+        content.scheduleTrim()
     }
 
+    func applicationDidHide(_ notification: Notification) { content?.scheduleTrim() }
+    func applicationWillUnhide(_ notification: Notification) { content?.prepare() }
+    func windowDidBecomeKey(_ notification: Notification) { content?.prepare() }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if session.showingSettings && session.pane == .dockApps { session.toggleSettings() }
         show()
         return false
     }
@@ -259,7 +281,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func show() {
+        let appearing = (!window.isVisible || NSApp.isHidden) && !window.isMiniaturized &&
+            !window.styleMask.contains(.fullScreen) && !session.preferences.fullscreen
         if !session.modal { session.reset(checkForUpdates: true) }
+        content.prepare()
         if window.isMiniaturized { window.deminiaturize(nil) }
         if window.attachedSheet != nil { window.makeKeyAndOrderFront(nil); NSApp.activate(); return }
         if !window.isVisible || !NSApp.isActive, let display = NSScreen.screens.first(where: {
@@ -269,10 +294,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             window.setFrameOrigin(NSPoint(x: frame.midX - window.frame.width / 2,
                                           y: frame.midY - window.frame.height / 2))
         }
+        let duration = session.preferences.motion.duration(
+            .window, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        if appearing { window.alphaValue = duration > 0 ? 0 : 1 }
         if NSApp.isHidden { NSApp.unhide(nil) }
         window.makeKeyAndOrderFront(nil)
         if !session.modal { window.makeFirstResponder(nil) }
         NSApp.activate()
+        if appearing && duration > 0 {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                window.animator().alphaValue = 1
+            }
+        }
     }
 
     private func setAppearance(_ theme: Appearance) {
@@ -303,8 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func rescan() { Icons.clear(); session.refresh() }
     @objc private func home() { session.go(Layout.home) }
     @objc private func allApps() { session.go(Session.all) }
-    @objc private func rare() { session.go(Layout.rare) }
-    @objc private func recent() { session.go(Session.recent) }
+    @objc private func rare() { session.openSection(Layout.rare) }
+    @objc private func recent() { session.openSection(Session.recent) }
     @objc private func undoGrid() { session.history(redo: false) }
     @objc private func redoGrid() { session.history(redo: true) }
 
@@ -358,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             button.performClick(nil)
             statusItem?.menu = nil
         } else if window.isVisible && window.isKeyWindow && window.attachedSheet == nil {
-            window.orderOut(nil)
+            session.hide()
         } else { show() }
     }
 

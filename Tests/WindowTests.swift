@@ -21,7 +21,34 @@ enum WindowTests {
     static let store = Store(directory: FileManager.default.temporaryDirectory
         .appendingPathComponent("apsio-window-\(runID.uuidString)"))
     // Capture only built-in macOS apps. Other installed apps remain private.
-    static let catalog = Catalog.scan(roots: [Catalog.roots[0], Catalog.roots[3]])
+    static let catalog = Catalog.scan(roots: [Catalog.roots[0], Catalog.roots[3]]).map { app in
+        var sample = app
+        sample.added = nil
+        let ages = ["Digital Color Meter": 100, "Grapher": 70, "Screenshot": 36]
+        sample.lastUsed = ages[app.englishName].map { Date().addingTimeInterval(-Double($0) * 86_400) }
+        return sample
+    }
+    // The test executable has no connection to the user's Dock or its restart handler.
+    static var dockRefreshes = 0
+    static let dock: DockLauncher = {
+        let pin: DockLauncher.Tile = ["GUID": 42, "tile-type": "file-tile", "tile-data": [
+            "bundle-identifier": DockLauncher.appsID,
+            "file-data": ["_CFURLString": DockLauncher.appsURL.absoluteString, "_CFURLStringType": 15]
+        ] as DockLauncher.Tile]
+        defaults.set([pin], forKey: "persistent-apps")
+        return DockLauncher(appURL: Bundle.main.bundleURL, defaults: defaults, domain: suite) {
+            dockRefreshes += 1
+            return true
+        }
+    }()
+
+    static var releaseChecks = 0
+
+    static func latestRelease() async throws -> Release {
+        releaseChecks += 1
+        return Release("v99.0.0")!
+    }
+
     static var requests: [URL] = []
     static var opened = false
     static var deliveredFiles: [URL] = []
@@ -84,9 +111,10 @@ enum WindowTests {
         try png.write(to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("\(name).png"))
     }
 
-    // Render the public gallery from an isolated English layout with system apps only.
+    // Render only system apps from an isolated layout for the public site.
     private static func siteScreens(_ session: Session, _ window: NSWindow) async throws {
-        session.preferences.language = .en
+        let russian = arguments.contains("--film") && arguments.contains("--ru")
+        session.preferences.language = russian ? .ru : .en
         session.preferences.desktop.accent = .lime
         session.preferences.desktop.columns = 6
         session.preferences.desktop.rows = 3
@@ -94,15 +122,70 @@ enum WindowTests {
         func apps(_ names: [String]) -> [String] {
             names.compactMap { name in catalog.first { $0.englishName == name }?.id }
         }
-        let tools = apps(["Screenshot", "Digital Color Meter", "Grapher", "Preview", "Photo Booth", "QuickTime Player"])
-        session.begin(.create(parent: Layout.home, items: tools))
-        session.decoration = FolderStyle(color: .lilac, symbol: "🎨")
-        session.draft = "Studio"
-        session.submit()
-        guard let studio = session.selection else { throw Issue("Missing Studio folder") }
         let main = apps(["Safari", "Messages", "Mail", "Calendar", "Notes", "Photos", "Music", "Maps",
                          "Reminders", "Freeform", "Calculator", "App Store", "Terminal", "System Settings",
                          "Finder", "Home", "Contacts", "FaceTime"])
+        if arguments.contains("--film") {
+            func frame(_ name: String) async throws {
+                await settle()
+                try snapshot(window, (russian ? "Film-ru-" : "Film-") + name)
+            }
+            let creative = apps(["Preview", "QuickTime Player", "Photo Booth", "Screenshot"])
+            guard creative.count == 4, main.count >= 17 else { throw Issue("Missing demo apps") }
+            for id in (Array(main.prefix(7)) + creative + Array(main.dropFirst(7))).reversed() {
+                session.move(id, into: Layout.home, at: .first)
+            }
+            session.begin(.namePage(0))
+            session.draft = russian ? "На каждый день" : "Everyday"
+            session.submit()
+            try await frame("start")
+            for (index, id) in creative.enumerated() {
+                session.mark(id)
+                try await frame("mark\(index)")
+            }
+            session.createFolder()
+            try await frame("new")
+            for n in 1...6 {
+                session.draft = String((russian ? "Студия" : "Studio").prefix(n))
+                try await frame("type\(n)")
+            }
+            session.selectIcon(.preset(.artDesign))
+            try await frame("ready")
+            session.submit()
+            guard let studio = session.selection, session.children(studio) == creative else {
+                throw Issue("Incorrect demo folder")
+            }
+            try await frame("created")
+            session.go(Layout.home)
+            try await frame("home")
+            session.begin(.rename(studio))
+            try await frame("folder")
+            session.cancel()
+            for n in 1...5 {
+                session.query = String("photo".prefix(n))
+                if n == 5, session.selection != creative[2],
+                   let index = session.grid.firstIndex(of: creative[2]) {
+                    session.navigate(index)
+                }
+                try await frame("query\(n)")
+            }
+            guard session.selection == creative[2] else { throw Issue("Unexpected search result") }
+            session.locate(creative[2])
+            try await frame("found")
+            session.go(Layout.home)
+            session.preferences.theme = .light
+            try await frame("light")
+            session.pane = .design
+            session.toggleSettings()
+            try await frame("appearance")
+            return
+        }
+        let tools = apps(["Screenshot", "Digital Color Meter", "Grapher", "Preview", "Photo Booth", "QuickTime Player"])
+        session.begin(.create(parent: Layout.home, items: tools))
+        session.selectIcon(.preset(.artDesign))
+        session.draft = "Studio"
+        session.submit()
+        guard let studio = session.selection else { throw Issue("Missing Studio folder") }
         for id in (Array(main.prefix(8)) + [studio] + Array(main.dropFirst(8))).reversed() {
             session.move(id, into: Layout.home, at: .first)
         }
@@ -129,6 +212,174 @@ enum WindowTests {
         try await capture("appearance")
         session.toggleSettings()
         try await capture("light")
+    }
+
+    // Send clicks only to the fixture's own 912 × 638 pt window, in top-left coordinates.
+    private static func click(_ x: CGFloat, _ y: CGFloat, in window: NSWindow) async throws {
+        guard let view = window.contentView, view.bounds.size == NSSize(width: 912, height: 638) else {
+            throw Issue("Для проверки редактора требуется стандартный размер окна")
+        }
+        let point = CGPoint(x: x, y: view.bounds.height - y)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let input = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil,
+                                                 eventNumber: 1, clickCount: 1, pressure: 1)
+            else { throw Issue("Не удалось создать событие") }
+            window.sendEvent(input)
+        }
+        await settle()
+    }
+
+    private static func folderIcons(_ session: Session, _ window: NSWindow) async throws {
+        session.preferences.motion.speed = .off
+        session.preferences.theme = .dark
+        session.preferences.desktop.accent = .lime
+        session.preferences.desktop.columns = 6
+        session.preferences.desktop.rows = 3
+        session.preferences.iconSize = 78
+        session.preferences.language = .ru
+        let home = Layout.home
+        func sample(_ names: [String]) -> [String] {
+            names.compactMap { name in catalog.first { $0.englishName == name }?.id }
+        }
+        let groups: [(FolderIcon, String, [String])] = [
+            (.artWork, "Работа", ["Mail", "Calendar", "Notes"]),
+            (.artCode, "Разработка", ["Terminal", "Script Editor"]),
+            (.artMusic, "Музыка", ["Music", "Voice Memos"]),
+            (.artChat, "Общение", ["Messages", "FaceTime"]),
+            (.artVideo, "Видео", ["QuickTime Player", "Photo Booth"])
+        ]
+        for (icon, name, apps) in groups.reversed() {
+            session.begin(.create(parent: home, items: sample(apps)))
+            session.draft = name
+            session.selectIcon(.preset(icon))
+            session.submit()
+            guard let id = session.selection else { throw Issue("Не создана папка") }
+            session.move(id, into: home, at: .first)
+        }
+        try check("Все 16 знаков различаются в семи акцентах", FolderIcon.allCases.count == 16 &&
+                  FolderIcon.allCases.allSatisfy { icon in
+                      let images = Accent.allCases.compactMap { FolderImages.preset(icon, accent: $0)?.tiffRepresentation }
+                      return Set(images).count == 7
+                  })
+        session.begin(.create(parent: home, items: sample(["Preview", "Photos"])))
+        session.draft = "Студия"
+        await settle()
+        try snapshot(window, "IconsCreate")
+        try await click(373, 358, in: window) // design
+        try check("Выбор иллюстрации в окне меняет только черновик",
+                  session.decoration.artwork == .preset(.artDesign) && !session.layout.titles.values.contains("Студия"))
+        try snapshot(window, "IconsGallery")
+        try await click(495, 248, in: window) // lilac
+        try check("Личный цвет остаётся в черновике", session.decoration.color == .lilac)
+        try snapshot(window, "IconsFixed")
+        try await click(414, 248, in: window) // auto
+        try check("Авто возвращает общий акцент", session.decoration.color == nil)
+        try await click(627, 478, in: window) // create
+        guard let studio = session.selection else { throw Issue("Нет созданной папки") }
+        session.move(studio, into: home, at: .first)
+        await settle()
+        let initialGrid = session.grid
+        try check("Папки видны в первом ряду", session.page == 0 &&
+                  initialGrid.prefix(6).map(session.label) == ["Студия"] + groups.map { $0.1 })
+        try snapshot(window, "IconsGrid")
+        let initial = session.layout
+        session.preferences.desktop.accent = .sky
+        await settle()
+        try snapshot(window, "IconsGridSky")
+        try check("Смена общего акцента не переписывает раскладку", session.layout == initial && session.grid == initialGrid && session.layout.styles?[studio]?.color == nil)
+        session.preferences.desktop.accent = .lime
+        session.begin(.rename(studio))
+        await settle()
+        try await click(456, 297, in: window) // emoji tab
+        try check("Смена вкладки сохраняет выбранную иконку", session.decoration.artwork == .preset(.artDesign))
+        try await click(648, 347, in: window) // planet emoji
+        try check("Эмодзи заменяет рисунок", session.decoration.symbol == "🪐" && session.decoration.artwork == nil)
+        try snapshot(window, "IconsEmoji")
+        try await click(535, 479, in: window) // cancel
+        try check("Отмена сохраняет оформление и содержимое", session.layout == initial && session.editing == nil)
+        session.begin(.rename(studio))
+        await settle()
+        try await click(602, 298, in: window) // picture tab
+        try snapshot(window, "IconsPictureEmpty")
+        let url = store.directory.appendingPathComponent("neutral-artwork.png")
+        let fixture = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("ProjectResume.iconset/icon_512x512.png")
+        try Data(contentsOf: fixture).write(to: url, options: .atomic)
+        let drop = ImageDrop()
+        defer { drop.draggingPasteboard.releaseGlobally() }
+        try drop.send(url, to: window)
+        for _ in 0..<6 where session.decoration.artwork == .preset(.artDesign) && session.notice == nil { await settle() }
+        await session.importingPicture?.value
+        guard case .picture(let image) = session.decoration.artwork else {
+            throw Issue("Не прочитан тестовый PNG \(String(describing: session.notice?.key))")
+        }
+        try FileManager.default.removeItem(at: url)
+        try check("Перенос через AppKit сохраняет миниатюру после удаления исходника", FolderImages.image(image) != nil && session.notice == nil)
+        await settle()
+        try await click(566, 373, in: window) // replace image
+        for _ in 0..<6 where window.attachedSheet == nil { await settle() }
+        guard let panel = window.attachedSheet as? NSOpenPanel else { throw Issue("Не открылась панель выбора файла") }
+        panel.cancel(nil)
+        await settle()
+        try check("Отмена в системном окне не меняет иконку", window.attachedSheet == nil &&
+                  session.decoration.artwork == .picture(image) && session.notice == nil)
+        let invalid = store.directory.appendingPathComponent("broken.png")
+        try Data("invalid".utf8).write(to: invalid)
+        session.importPicture(invalid)
+        await session.importingPicture?.value
+        try check("Невалидный файл сохраняет текущую иконку", session.notice?.key == .invalidPicture &&
+                  session.decoration.artwork == .picture(image) && session.layout == initial)
+        await settle()
+        try snapshot(window, "IconsInvalid")
+        session.selectIcon(.picture(image))
+        await settle()
+        try await click(443, 373, in: window) // fill
+        guard case .picture(let filled) = session.decoration.artwork, filled.fill else { throw Issue("Не выбрано заполнение") }
+        try await click(363, 373, in: window) // fit
+        guard case .picture(let fitted) = session.decoration.artwork, !fitted.fill else { throw Issue("Не выбрана миниатюра целиком") }
+        try snapshot(window, "IconsPicture")
+        try await click(628, 479, in: window) // save
+        let updated = session.layout
+        try check("Картинка никак не меняет порядок или названия", updated.contents == initial.contents &&
+                  updated.titles == initial.titles && updated.styles?[studio]?.artwork != initial.styles?[studio]?.artwork)
+        let copy = try updated.backup()
+        try check("Копия без пути к оригиналу", !String(decoding: copy, as: UTF8.self).contains(url.lastPathComponent))
+        let restored = try Layout.restoring(copy, apps: session.sorted)
+        let reloaded = try store.load(session.sorted)
+        try check("Загрузка с диска и восстановление из копии сохраняют значок",
+                  reloaded == updated && restored.styles?[studio] == updated.styles?[studio])
+        session.history(redo: false)
+        try check("Отмена изменения", session.layout == initial)
+        session.history(redo: true)
+        try check("Повтор изменения", session.layout == updated)
+        session.preferences.theme = .light
+        session.preferences.language = .de
+        session.begin(.rename(studio))
+        await settle()
+        try snapshot(window, "IconsLight")
+        try await click(303, 479, in: window) // show contents
+        try check("Возврат к мозаике без изменения файла", session.decoration.isAutomatic && session.layout == updated)
+        try await click(315, 298, in: window) // collection tab
+        try await click(538, 415, in: window) // 3D model
+        try check("Немецкая локализация сохраняет выбор", session.decoration.artwork == .preset(.artModeling))
+        try snapshot(window, "IconsLightGallery")
+        session.cancel()
+        try check("Имя папки остаётся пользовательским", session.label(studio) == "Студия")
+        session.preferences.language = .ru
+        session.preferences.theme = .dark
+        await settle()
+        for icon in FolderIcon.allCases.reversed() {
+            session.begin(.create(parent: home, items: []))
+            session.draft = icon == .artModeling ? "3D" : session.t(icon.title)
+            session.selectIcon(.preset(icon))
+            session.submit()
+        }
+        session.go(home)
+        session.preferences.desktop.columns = 8
+        session.preferences.desktop.rows = 4
+        await settle()
+        try snapshot(window, "IconsCollection")
     }
 
     static func cleanUpManualRun() {
@@ -172,6 +423,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--folder-icons") {
+                try await folderIcons(session, window)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Icons OK")
+                exit(0)
+            }
             if arguments.contains("--site-screens") {
                 try await siteScreens(session, window)
                 try FileManager.default.removeItem(at: store.directory)
@@ -199,14 +457,29 @@ enum WindowTests {
                 try check("Холодный старт без значков и без сочетания",
                           !delegate.hasMenuIcon && !session.shortcutEnabled && NSApp.activationPolicy() == .accessory &&
                           window.isVisible && launcherCount() == 1)
+                try check("Тестовая замена при скрытых значках", dock.confirm(.replace) == .dockReplaced)
+                let pins = defaults.array(forKey: "persistent-apps") as? [DockLauncher.Tile]
+                let tile = pins?.first?["tile-data"] as? DockLauncher.Tile
+                let link = tile?["file-data"] as? DockLauncher.Tile
+                let target = URL(string: link?["_CFURLString"] as? String ?? "")
+                try check("Закреплённая ссылка ведёт в ту же тестовую сборку", target?.path == Bundle.main.bundleURL.path)
+                delegate.content.handleMemoryPressure()
+                try check("При нехватке памяти активная сетка остаётся на экране", delegate.content.installed && window.isVisible)
                 window.performClose(nil)
                 await settle()
                 try check("После закрытия процесс жив, окон нет", !window.isVisible && launcherCount() == 0)
+                delegate.content.handleMemoryPressure()
+                try check("Обработчик нехватки памяти выгружает скрытую сетку",
+                          !delegate.content.installed && window.pointer.frames.isEmpty)
                 print("Closed OK")
                 fflush(stdout)
                 for _ in 0..<90 where !window.isVisible { await settle() }
                 try check("Launch Services вернул одно окно в том же процессе",
                           window.isVisible && window === delegate.window && launcherCount() == 1)
+                await settle()
+                try check("После выгрузки у значков снова есть рабочие области и сохранён прежний размер",
+                          delegate.content.installed && session.grid.first.map { window.pointer.frames[.center($0)] != nil } == true &&
+                          window.contentView?.bounds.size == NSSize(width: Theme.width, height: Theme.height))
                 key(kVK_ANSI_Comma, ",", command: true)
                 await settle()
                 try check("Настройки и выход доступны после открытия",
@@ -217,6 +490,8 @@ enum WindowTests {
                 delegate.statusItem?.button?.performClick(nil)
                 await settle()
                 try check("Нажатие на значок Apsio скрывает окно", !window.isVisible)
+                delegate.content.handleMemoryPressure()
+                try check("Открытые настройки защищены от выгрузки", session.showingSettings && delegate.content.installed)
                 delegate.statusItem?.button?.performClick(nil)
                 await settle()
                 try check("Повторное нажатие возвращает то же окно и настройки",
@@ -254,9 +529,17 @@ enum WindowTests {
                 try check("После перезапуска на месте пробел, избранное и имя страницы",
                           session.grid.contains(where: Layout.isGap) && session.favoriteIDs == [calc] &&
                           session.pageTitle(0) == "Работа")
+                try check("Фоновая проверка после перезапуска не повторяется в тот же день",
+                          session.preferences.automaticUpdateChecks && releaseChecks == 0 &&
+                          delegate.updates.available?.version == "99.0.0" && !delegate.updates.unread)
                 try check("Новый процесс восстановил настройки", session.preferences.language == .en &&
                           session.preferences.theme == .light && session.preferences.iconSize == 64 &&
                           !session.preferences.showLabels && window.appearance?.name == .aqua)
+                try check("Однострочная панель сохранилась после перезапуска", session.preferences.compactHeader &&
+                          (window.pointer.frames[.group(Layout.rare)]?.midY ?? .infinity) < 60)
+                try check("Скорость и отдельные эффекты сохранились после перезапуска",
+                          session.preferences.motion.speed == .quick && !session.preferences.motion[.panels] &&
+                          session.preferences.motion[.pages] && session.preferences.motion[.window] && session.preferences.motion[.folders])
                 try check("Восстановлены английские подписи и меню", menuHas("Settings…") &&
                           session.label(Layout.home) == "Home" && session.label(Layout.rare) == "Rarely Used")
                 let restored = try Data(contentsOf: store.file)
@@ -264,6 +547,11 @@ enum WindowTests {
                 try check("После смены языка и перезапуска раскладка побайтно совпадает",
                           restored == expected && session.children(Layout.rare) == [chess, clock])
                 session.resetPreferences()
+                await settle()
+                try check("Сброс отключает запросы к GitHub", !Preferences(from: defaults).automaticUpdateChecks)
+                try check("Сброс вернул двухстрочную панель", !Preferences(from: defaults).compactHeader &&
+                          (window.pointer.frames[.group(Layout.rare)]?.midY ?? 0) > 70)
+                try check("Сброс вернул автоматические переходы", Preferences(from: defaults).motion == MotionOptions())
                 try check("Сброс настроек не меняет папки и скрытые приложения",
                           session.preferences == Preferences() && session.children(Layout.rare) == [chess, clock] &&
                           session.pathTitle(graph).contains("Анализ  ›  Графики"))
@@ -272,14 +560,52 @@ enum WindowTests {
                 print("Restore OK")
                 exit(0)
             }
+            try check("На чистой раскладке программы не прячутся сами", session.children(Layout.rare).isEmpty)
+            for item in [books, chess, clock] { session.move(item, into: Layout.rare) }
+            await settle()
             try check("На главной есть все три утилиты", [meter, graph, capture].allSatisfy(session.grid.contains))
             try snapshot(window, "Apsio")
+            let frames = window.pointer.frames
+            key(kVK_RightArrow, "\u{f703}")
+            key(kVK_RightArrow, "\u{f703}")
+            await settle()
+            try check("Стрелки меняют выделение внутри страницы без перестройки областей переноса",
+                      session.selection == session.grid[1] && frames == window.pointer.frames)
+            try snapshot(window, "GridCursor")
+            session.showPage(0)
+            await settle()
+            try check("Сброс курсора работает без смены страницы", session.selection == nil && session.page == 0)
+            guard let normalTab = window.pointer.frames[.group(Layout.rare)],
+                  let normalCell = window.pointer.frames[.center(meter)] else { throw Issue("Не найдена обычная панель") }
+            let initialGrid = session.grid
             let originalSystemAppearance = NSApp.appearance
             let originalLayout = try Data(contentsOf: store.file)
             key(kVK_ANSI_Comma, ",", command: true)
+            try? await Task.sleep(nanoseconds: 85_000_000)
+            try snapshot(window, "PanelEntering")
             await settle()
             try check("⌘, открывает настройки", session.showingSettings && menuHas("Настройки…"))
             try snapshot(window, "Settings")
+            session.pane = .dockApps
+            await settle()
+            try check("Предпросмотр без записи и перезапуска", dock.inspect() == .replace && dockRefreshes == 0)
+            try snapshot(window, "DockPreview")
+            key(kVK_Escape, "\u{1b}")
+            try check("Esc отменяет замену и возвращает в основные настройки",
+                      session.showingSettings && session.pane == .general && dockRefreshes == 0)
+            try check("Подтверждена только тестовая замена", dock.confirm(.replace) == .dockReplaced)
+            await settle()
+            session.pane = .dockApps
+            await settle()
+            try snapshot(window, "DockRestore")
+            try check("Предложен возврат, сочетания и раскладка не изменились", dock.inspect() == .restore &&
+                      dockRefreshes == 1 && session.preferences.desktop.hotkey == KeyBinding() &&
+                      !session.shortcutEnabled && originalLayout == (try? Data(contentsOf: store.file)))
+            _ = delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
+            try check("Повторное открытие из настройки возвращает на сетку",
+                      !session.showingSettings && session.group == Layout.home && window.isVisible)
+            key(kVK_ANSI_Comma, ",", command: true)
+            try check("Восстановлен тестовый значок Dock", dock.confirm(.restore) == .dockRestored && dockRefreshes == 2)
             session.requestFullscreen(true)
             for _ in 0..<24 where !session.preferences.fullscreen { await settle() }
             try check("Настройки открываются во весь экран", session.preferences.fullscreen &&
@@ -330,6 +656,25 @@ enum WindowTests {
             try check("Фирменный лайм доступен и сохранён", Accent.lime.light == 0xC9F745 &&
                       Preferences(from: defaults).desktop.accent == .lime)
             try snapshot(window, "Lime")
+            session.preferences.compactHeader = true
+            await settle()
+            try check("Настройка панели применяется сразу", Preferences(from: defaults).compactHeader &&
+                      (window.pointer.frames[.group(Layout.rare)]?.midY ?? .infinity) < normalTab.midY - 40)
+            try snapshot(window, "CompactSettings")
+            session.pane = .motion
+            session.preferences.motion.speed = .smooth
+            await settle()
+            try snapshot(window, "Motion")
+            session.preferences.motion[.folders] = false
+            session.preferences.motion.speed = .off
+            await settle()
+            try snapshot(window, "MotionOff")
+            try check("Выбор эффектов работает независимо от общей скорости",
+                      Preferences(from: defaults).motion.speed == .off && !session.preferences.motion[.folders] &&
+                      session.preferences.motion[.pages])
+            session.preferences.motion[.folders] = true
+            session.preferences.motion.speed = .smooth
+            session.pane = .design
             session.activate(calc)
             try check("Клик сквозь настройки не запускает программу", requests.isEmpty)
             session.preferences.theme = .system
@@ -348,14 +693,28 @@ enum WindowTests {
             await settle()
             try check("Немецкое меню", menuHas("Einstellungen…") && session.label(Layout.home) == "Start")
             try snapshot(window, "SettingsDE")
+            session.pane = .motion
+            await settle()
+            try snapshot(window, "MotionDE")
             session.preferences.language = .es
             await settle()
+            try snapshot(window, "MotionES")
+            session.pane = .updates
+            await settle()
+            try snapshot(window, "UpdatesES")
+            session.pane = .general
             try check("Испанские подписи и меню", menuHas("Ajustes…") && session.label(Layout.rare) == "Poco usadas")
             session.preferences.language = .en
             key(kVK_Escape, "\u{1b}")
             await settle()
             try check("Esc закрыл только настройки", !session.showingSettings && window.isVisible)
+            try check("Компактный режим освободил место для той же сетки",
+                      session.grid == initialGrid && (window.pointer.frames[.center(meter)]?.minY ?? .infinity) < normalCell.minY - 34)
+            try snapshot(window, "CompactLight")
+            session.preferences.compactHeader = false
+            await settle()
             try snapshot(window, "HomeLight")
+            session.preferences.compactHeader = true
             session.query = "калькулятор"
             try check("Английский интерфейс находит точное русское название", session.selection == calc)
             session.query = ""
@@ -371,6 +730,60 @@ enum WindowTests {
             session.preferences.language = .ru
             session.preferences.theme = .dark
             await settle()
+            try snapshot(window, "CompactHeader")
+            try check("Без согласия нет автоматических запросов",
+                      !session.preferences.automaticUpdateChecks && releaseChecks == 0)
+            session.preferences.automaticUpdateChecks = true
+            await settle()
+            try check("Сведения о новой версии не прерывают работу",
+                      releaseChecks == 1 && delegate.updates.unread && !session.modal &&
+                      session.grid == initialGrid && session.notice == nil && requests.isEmpty)
+            try snapshot(window, "UpdateBadge")
+            key(kVK_ANSI_Comma, ",", command: true)
+            await settle()
+            try check("На другой вкладке индикатор остаётся", session.showingSettings && delegate.updates.unread)
+            try snapshot(window, "UpdateTab")
+            session.pane = .updates
+            await settle()
+            try check("Просмотр скрывает индикатор и сохраняет ссылку на релиз",
+                      !delegate.updates.unread && delegate.updates.available?.page.absoluteString ==
+                          "https://github.com/rayout/apsio/releases/tag/v99.0.0")
+            try snapshot(window, "Updates")
+            delegate.updates.checkNow()
+            await settle()
+            try check("Повторная ручная проверка не возвращает точку", releaseChecks == 2 && !delegate.updates.unread)
+            key(kVK_Escape, "\u{1b}")
+            session.pane = .general
+            await settle()
+            session.hide()
+            delegate.show()
+            try? await Task.sleep(nanoseconds: 45_000_000)
+            print("Window fade, 45 ms: \(window.alphaValue), reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
+            await settle()
+            try check("После появления окно полностью видно", window.isVisible && window.alphaValue == 1)
+            session.hide()
+            delegate.show()
+            try? await Task.sleep(nanoseconds: 35_000_000)
+            session.hide()
+            delegate.show()
+            await settle()
+            try check("Повторный показ во время анимации оставляет одно рабочее окно",
+                      window.isKeyWindow && window.alphaValue == 1 &&
+                      NSApp.windows.filter { $0 is LauncherWindow && $0.isVisible }.count == 1)
+            session.preferences.motion[.window] = false
+            session.hide()
+            delegate.show()
+            try check("Без эффекта окно сразу непрозрачно", window.isVisible && window.alphaValue == 1)
+            session.begin(.create(parent: Layout.home, items: []))
+            session.draft = "Черновик"
+            session.hide()
+            delegate.content.handleMemoryPressure()
+            delegate.show()
+            try check("При возврате из фона редактор сохраняет ввод",
+                      session.draft == "Черновик" && session.editing != nil && delegate.content.installed)
+            session.cancel()
+            session.preferences.motion[.window] = true
+            await settle()
             let currentLayout = try Data(contentsOf: store.file)
             try check("Смена настроек не затронула раскладку и тему системы", currentLayout == originalLayout &&
                       window.appearance?.name == .darkAqua && NSApp.appearance === originalSystemAppearance)
@@ -384,22 +797,81 @@ enum WindowTests {
             for (code, letter) in zip(keys, "calculator") { key(code, String(letter)) }
             await settle()
             try check("Быстрый ввод без пропуска букв", session.query == "calculator" && session.grid.contains(calc))
+            try check("Поиск скрывает цели переноса панели", window.pointer.frames[.group(Layout.rare)] == nil)
+            try snapshot(window, "CompactSearch")
             key(kVK_Escape, "\u{1b}")
             await settle()
             try check("Esc очистил поле поиска", session.query.isEmpty && session.items.count > 32)
             key(kVK_ANSI_3, "3", command: true)
             await settle()
-            try check("В «Редко» попали Книги, Шахматы и Часы", session.grid == [books, chess, clock])
+            try check("⌘3 открывает подсказки, последние запуски видны без перемещения приложений",
+                      session.group == Session.suggestions && session.grid == [meter, graph, capture] &&
+                      session.dateLabel(meter) != nil && Array(session.children(Layout.home).prefix(initialGrid.count)) == initialGrid)
+            try snapshot(window, "RareSuggestions")
+            session.preferences.rareDays = 60
+            try check("Смена порога сокращает только подсказки", session.grid == [meter, graph])
+            session.preferences.rareDays = 30
+            session.go(Layout.rare)
+            await settle()
+            try check("Вручную отложенные программы сохранились", session.grid == [books, chess, clock])
+            session.preferences.compactHeader = false
+            await settle()
+            try check("Возврат полной панели сохранил раздел", session.group == Layout.rare &&
+                      window.pointer.frames[.group(Layout.rare)] == normalTab)
             try snapshot(window, "Rare")
+            key(kVK_ANSI_4, "4", command: true)
+            await settle()
+            try check("⌘4 открывает новые приложения без системных обновлений", session.group == Session.recent && session.grid.isEmpty)
+            try snapshot(window, "NewAppsEmpty")
             key(kVK_ANSI_2, "2", command: true)
             try check("Все приложения доступны без пропусков", session.items.count == catalog.count)
             key(kVK_ANSI_1, "1", command: true)
+            await settle()
             key(kVK_PageDown, "\u{f72d}")
             try check("Следующая страница", session.page == 1)
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            try snapshot(window, "PageNext")
+            await settle()
+            let secondPage = session.grid
+            try check("Цели переноса соответствуют второй странице",
+                      window.pointer.frames[.center(meter)] == nil &&
+                      secondPage.allSatisfy { window.pointer.frames[.center($0)] != nil })
             key(kVK_PageUp, "\u{f72c}")
             try check("Первая страница", session.page == 0)
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            try snapshot(window, "PageBack")
+            await settle()
+            for _ in 0..<3 {
+                key(kVK_PageDown, "\u{f72d}")
+                try? await Task.sleep(nanoseconds: 45_000_000)
+                key(kVK_PageUp, "\u{f72c}")
+                try? await Task.sleep(nanoseconds: 45_000_000)
+            }
+            let start = Date()
+            while window.pointer.frames[.center(meter)] != normalCell && Date().timeIntervalSince(start) < 1 {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            print("Page settled after reversal in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+            try snapshot(window, "Reversed")
+            try check("Быстрая смена направления возвращает исходную сетку без запуска",
+                      session.page == 0 && session.grid == initialGrid && requests.isEmpty &&
+                      window.pointer.frames[.center(meter)] == normalCell &&
+                      secondPage.allSatisfy { window.pointer.frames[.center($0)] == nil })
+            session.preferences.motion[.pages] = false
+            key(kVK_PageDown, "\u{f72d}")
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            try snapshot(window, "PageInstant")
+            try check("Без перехода вторая страница по-прежнему доступна", session.grid == secondPage)
+            session.preferences.motion[.pages] = true
+            session.hide()
+            delegate.show()
+            await settle()
+            try check("Повторное открытие сразу показывает главную без перелистывания",
+                      session.grid == initialGrid && window.pointer.frames[.center(meter)] == normalCell)
             if let tools = session.grid.first(where: { session.layout.titles[$0] == "Утилиты" }) {
                 session.activate(tools)
+                try? await Task.sleep(nanoseconds: 110_000_000)
+                try snapshot(window, "FolderEntering")
                 await settle()
                 try snapshot(window, "Folder")
                 key(kVK_Escape, "\u{1b}")
@@ -407,7 +879,7 @@ enum WindowTests {
             }
             key(kVK_ANSI_N, "n", command: true)
             await settle()
-            try check("⌘N открыл создание папки", session.editing != nil)
+            try check("⌘N открыл создание папки", session.editing != nil && window.firstResponder is NSTextView)
             try snapshot(window, "Create")
             key(kVK_Escape, "\u{1b}")
             try check("Esc отменил создание", session.editing == nil)
@@ -433,6 +905,8 @@ enum WindowTests {
             try drag(capture, .center(analysis), fraction: 0.15)
             try check("Перестановка между соседями", session.items.firstIndex(of: capture)! + 1 == session.items.firstIndex(of: analysis)!)
             await settle()
+            session.preferences.compactHeader = true
+            await settle()
             try drag(capture, .group(Layout.rare))
             try check("Скрытие без удаления", !session.items.contains(capture) && session.children(Layout.rare).contains(capture))
             session.drop(capture, on: .group(Layout.home))
@@ -448,7 +922,12 @@ enum WindowTests {
             session.submit()
             session.insertSpace(before: capture)
             await settle()
+            try snapshot(window, "CompactFavorites")
+            session.preferences.compactHeader = false
+            await settle()
             try snapshot(window, "Workspace")
+            session.preferences.compactHeader = true
+            await settle()
             let gap = session.grid.firstIndex(where: Layout.isGap)!
             let beforeSpace = session.layout
             try drag(calc, .slot(gap))
@@ -471,6 +950,10 @@ enum WindowTests {
             session.query = "Grapher"
             key(kVK_Return, "\r", command: true)
             try check("⌘Return показывает значок внутри папки", session.group == charts && session.selection == graph && session.query.isEmpty)
+            await settle()
+            try check("В компактной панели доступны переносы на уровень вверх и домой",
+                      window.pointer.frames[.group(analysis)] != nil && window.pointer.frames[.group(Layout.home)] != nil)
+            try snapshot(window, "CompactFolder")
             session.go(Layout.home)
             session.query = "Grapher"
             try check("Поиск по вложенным папкам", session.grid == [graph])
@@ -501,6 +984,8 @@ enum WindowTests {
             session.preferences.theme = .light
             session.preferences.iconSize = 64
             session.preferences.showLabels = false
+            session.preferences.motion.speed = .quick
+            session.preferences.motion[.panels] = false
             await settle()
             try snapshot(window, "NoLabels")
             try check("Имя, позиция и вложенность сохранены при переводе",
@@ -517,6 +1002,67 @@ enum WindowTests {
             try? FileManager.default.removeItem(at: store.directory)
         }
         exit(status)
+    }
+}
+
+// An isolated pasteboard delivers a local file to the actual SwiftUI drop destination.
+@MainActor
+private final class ImageDrop: NSObject, NSDraggingInfo {
+    weak var draggingDestinationWindow: NSWindow?
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    let draggingSourceOperationMask = NSDragOperation.copy
+    let draggingSequenceNumber = 581
+    let draggingLocation = NSPoint(x: 456, y: 638 - 371)
+    var draggedImageLocation: NSPoint { draggingLocation }
+    nonisolated var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?,
+                                classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        let objects = draggingPasteboard.readObjects(forClasses: classes, options: searchOptions) ?? []
+        var stop: ObjCBool = false
+        for (index, object) in objects.enumerated() {
+            if let item = object as? NSPasteboardWriting { block(NSDraggingItem(pasteboardWriter: item), index, &stop) }
+            if stop.boolValue { break }
+        }
+    }
+
+    func send(_ file: URL, to window: NSWindow) throws {
+        draggingDestinationWindow = window
+        draggingPasteboard.declareTypes([.fileURL], owner: nil)
+        guard draggingPasteboard.setData(Data(file.absoluteString.utf8), forType: .fileURL),
+              let view = window.contentView else {
+            throw Issue("Не удалось создать тестовый перенос")
+        }
+        // SwiftUI can register a child destination instead of the hosting view.
+        func destinations(_ node: NSView) -> [NSView] {
+            guard !node.isHidden, node.bounds.contains(node.convert(draggingLocation, from: nil)) else { return [] }
+            let candidates = node.subviews.reversed().flatMap(destinations)
+            return node.registeredDraggedTypes.isEmpty ? candidates : candidates + [node]
+        }
+        // Only address the editor, never a document receiver on a background tile.
+        let targets = destinations(view).filter { $0.bounds.width > 350 }
+        for target in targets {
+            let accepted = target.draggingEntered(self)
+            if accepted.isEmpty {
+                target.draggingExited(self)
+                continue
+            }
+            _ = target.draggingUpdated(self)
+            guard target.prepareForDragOperation(self), target.performDragOperation(self) else {
+                throw Issue("Не удалось передать файл в \(type(of: target))")
+            }
+            target.concludeDragOperation(self)
+            return
+        }
+        throw Issue("Перенос не принят. Получатели \(targets.map { String(describing: type(of: $0)) }), типы \(draggingPasteboard.types ?? [])")
     }
 }
 

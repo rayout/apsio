@@ -1,4 +1,5 @@
 .build/
+/Apsio-*-universal.dmg
 *.app/
 .DS_Store
 *.xcuserstate

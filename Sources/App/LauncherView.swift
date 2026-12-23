@@ -3,14 +3,20 @@ import SwiftUI
 struct LauncherView: View {
     @ObservedObject var session: Session
     let sessionPointer: GridPointer
+    @ObservedObject var updates: UpdateChecker
     @FocusState private var searching: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var compact: Bool { session.preferences.compactHeader }
 
     var body: some View {
         ZStack {
             NightSky().opacity(session.preferences.desktop.opacity)
             VStack(spacing: 0) {
-                toolbar.frame(height: 71)
-                navigation.frame(height: 51)
+                toolbar.frame(height: compact ? 64 : 71)
+                if !compact { navigation.frame(height: 51) }
+                if !session.searching && (session.rareSection || session.group == Session.recent) {
+                    SmartBar(session: session).frame(height: 40)
+                }
                 if !session.favoriteIDs.isEmpty && !session.searching {
                     FavoriteStrip(session: session).frame(height: 46)
                 }
@@ -22,13 +28,18 @@ struct LauncherView: View {
             .disabled(session.modal)
             .accessibilityHidden(session.modal)
             DragPreview(pointer: sessionPointer, session: session)
-            if session.showingSettings {
-                Color.black.opacity(0.35).onTapGesture { session.toggleSettings() }
-                SettingsView(session: session)
-            } else if let action = session.editing {
-                Color.black.opacity(0.52).onTapGesture { session.cancel() }
-                FolderEditor(session: session, action: action)
+            ZStack {
+                if session.showingSettings {
+                    Color.black.opacity(0.35).onTapGesture { session.toggleSettings() }
+                        .transition(.opacity)
+                    SettingsView(session: session, updates: updates).transition(panelTransition)
+                } else if let action = session.editing {
+                    Color.black.opacity(0.52).onTapGesture { session.cancel() }
+                        .transition(.opacity)
+                    FolderEditor(session: session, action: action).transition(panelTransition)
+                }
             }
+            .animation(session.preferences.motion.animation(.panels, reduceMotion: reduceMotion), value: session.modal)
         }
         .frame(minWidth: Theme.width, maxWidth: .infinity, minHeight: Theme.height, maxHeight: .infinity)
         .foregroundStyle(Theme.text)
@@ -41,31 +52,49 @@ struct LauncherView: View {
         .onChange(of: session.modal) { _, presented in if presented { searching = false } }
     }
 
+    private var panelTransition: AnyTransition {
+        .opacity.combined(with: .scale(scale: 0.96))
+    }
+
     private var toolbar: some View {
         ZStack {
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkle").font(.system(size: 16)).foregroundStyle(session.tint)
-                    Text("Apsio").font(.system(size: 22, weight: .semibold, design: .serif))
+                if compact {
+                    compactNavigation
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkle").font(.system(size: 16)).foregroundStyle(session.tint)
+                        Text("Apsio").font(.system(size: 22, weight: .semibold, design: .serif))
+                    }
+                    .padding(.leading, 60)
                 }
-                .padding(.leading, 60)
                 Spacer()
+                if compact { compactContext }
                 Button(action: session.createFolder) {
                     HStack(spacing: 7) {
                         Image(systemName: "folder.badge.plus").font(.system(size: 15))
-                        Text(session.t(.newFolder)).font(.system(size: 13, weight: .medium))
-                    }.padding(.horizontal, 12).frame(height: 34)
+                        if !compact { Text(session.t(.newFolder)).font(.system(size: 13, weight: .medium)) }
+                    }
+                    .padding(.horizontal, compact ? 0 : 12).frame(minWidth: 34, minHeight: 34)
                 }
-                .buttonStyle(Press(fill: Theme.surface.opacity(0.065), radius: 11, border: Theme.line))
+                .buttonStyle(toolbarStyle)
+                .foregroundStyle(compact ? Theme.muted : Theme.text)
+                .accessibilityLabel(session.t(.newFolder))
                 .disabled(session.readOnly)
                 .help(session.t(.createFolder) + "  ⌘N")
                 Button(action: session.toggleSettings) {
                     Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
                         .frame(width: 34, height: 34)
                 }
-                .buttonStyle(Press(fill: Theme.surface.opacity(0.065), radius: 11, border: Theme.line))
-                .help(session.t(.settings) + "  ⌘,")
-                .accessibilityLabel(session.t(.settings))
+                .buttonStyle(toolbarStyle)
+                .foregroundStyle(compact ? Theme.muted : Theme.text)
+                .overlay(alignment: .topTrailing) {
+                    if session.preferences.automaticUpdateChecks && updates.unread {
+                        UpdateDot(tint: session.tint).padding(2)
+                    }
+                }
+                .help(settingsTitle + "  ⌘,")
+                .accessibilityLabel(settingsTitle)
                 Menu {
                     Button(session.t(.rescan)) { Icons.clear(); session.refresh() }
                     Button(session.t(.undoLayout)) { session.history(redo: false) }.disabled(!session.canUndo)
@@ -91,6 +120,7 @@ struct LauncherView: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .accessibilityLabel(session.t(.actions))
+                .help(session.t(.actions))
             }
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
@@ -99,7 +129,7 @@ struct LauncherView: View {
                     .focused($searching)
                     .accessibilityLabel(session.t(.search))
                 if session.query.isEmpty {
-                    Text("⌘F").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+                    if !compact { Text("⌘F").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted) }
                 } else {
                     Button { session.query = ""; searching = false } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.muted)
@@ -107,11 +137,89 @@ struct LauncherView: View {
                 }
             }
             .padding(.horizontal, 13)
-            .frame(width: 320, height: 36)
+            .frame(width: compact ? 286 : 320, height: compact ? 32 : 36)
             .background(Theme.input, in: Capsule())
             .overlay(Capsule().strokeBorder(searching ? session.tint.opacity(0.55) : Theme.line).allowsHitTesting(false))
         }
         .padding(.top, 5)
+    }
+
+    private var settingsTitle: String {
+        if session.preferences.automaticUpdateChecks && updates.unread, let release = updates.available {
+            return session.t(.settings) + " · " + session.t(.updateAvailable, release.version)
+        }
+        return session.t(.settings)
+    }
+
+    private var toolbarStyle: Press {
+        compact ? Press() : Press(fill: Theme.surface.opacity(0.065), radius: 11, border: Theme.line)
+    }
+
+    @ViewBuilder
+    private var sections: some View {
+        section(Layout.home, session.t(.home), "square.grid.2x2.fill")
+        section(Session.all, session.t(.all), "square.grid.3x3")
+        section(Layout.rare, session.t(.rare), "archivebox")
+        section(Session.recent, session.t(.recent), "sparkles")
+    }
+
+    private var compactNavigation: some View {
+        HStack(spacing: 5) {
+            if session.searching {
+                Button { session.query = ""; searching = false } label: {
+                    Image(systemName: "chevron.left").frame(width: 34, height: 34)
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel(session.t(.closeSearch))
+                .help(session.t(.closeSearch) + "  Esc")
+                Text(count).font(.system(size: 12, weight: .medium)).monospacedDigit()
+            } else if let parent = session.parent(of: session.group) {
+                Button(action: session.back) {
+                    Image(systemName: "chevron.left").frame(width: 34, height: 34)
+                }
+                .buttonStyle(Press(fill: session.hovering == .group(parent) ? session.tint.opacity(0.25) : .clear))
+                .accessibilityLabel(session.t(.back))
+                .help(session.label(parent) + "  Esc")
+                .gridTarget(.group(parent))
+                if parent != Layout.home {
+                    section(Layout.home, session.t(.home), "square.grid.2x2.fill")
+                }
+                Text(session.label(session.group)).font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.text).lineLimit(1).help(session.pathTitle(session.group))
+            } else {
+                sections
+            }
+        }
+        .foregroundStyle(Theme.muted)
+        .frame(maxWidth: 210, alignment: .leading)
+        .padding(.leading, 50)
+    }
+
+    @ViewBuilder
+    private var compactContext: some View {
+        if session.atHome {
+            PageMenu(session: session)
+        } else if session.searching {
+            locateButton
+        }
+    }
+
+    private var locateButton: some View {
+        CursorContent(cursor: session.cursor) { id in
+            if let id {
+                Button { searching = false; session.locate(id) } label: {
+                    if compact {
+                        Image(systemName: "scope").font(.system(size: 16)).frame(width: 34, height: 34)
+                            .foregroundStyle(session.tint)
+                    } else {
+                        Label(session.t(.locate), systemImage: "scope").padding(.horizontal, 10).frame(height: 30)
+                    }
+                }
+                .buttonStyle(Press(fill: compact ? .clear : session.tint.opacity(0.1)))
+                .accessibilityLabel(session.t(.locate))
+                .help(session.t(.locate) + "  ⌘↩")
+            }
+        }
     }
 
     private var navigation: some View {
@@ -121,7 +229,7 @@ struct LauncherView: View {
                     Label(session.t(.closeSearch), systemImage: "chevron.left").padding(.horizontal, 11).frame(height: 32)
                 }
                 .buttonStyle(Press(fill: Theme.surface.opacity(0.08)))
-            } else if let parent = session.layout.parent(of: session.group) {
+            } else if let parent = session.parent(of: session.group) {
                 Button { session.back() } label: {
                     Image(systemName: "chevron.left").frame(width: 31, height: 31)
                 }
@@ -136,18 +244,10 @@ struct LauncherView: View {
                 Text(session.label(session.group)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
                     .help(session.pathTitle(session.group))
             } else {
-                section(Layout.home, session.t(.home), "square.grid.2x2.fill")
-                section(Session.all, session.t(.all), "square.grid.3x3")
-                section(Layout.rare, session.t(.rare), "archivebox")
-                section(Session.recent, session.t(.recent), "sparkles")
+                sections
             }
             Spacer(minLength: 8)
-            if session.searching, let id = session.selection {
-                Button { searching = false; session.locate(id) } label: {
-                    Label(session.t(.locate), systemImage: "scope").padding(.horizontal, 10).frame(height: 30)
-                }
-                .buttonStyle(Press(fill: session.tint.opacity(0.1))).help(session.t(.locate) + "  ⌘↩")
-            }
+            if session.searching { locateButton }
             if session.atHome { PageMenu(session: session) }
             Text(count).foregroundStyle(Theme.muted).font(.system(size: 12, weight: .medium)).monospacedDigit()
                 .padding(.trailing, 6)
@@ -158,9 +258,7 @@ struct LauncherView: View {
         let n = session.items.count
         if session.searching { return session.t(.results) + "  \(n)" }
         if n == 0 || session.grid.isEmpty { return "" }
-        if session.items.contains(where: Layout.isGap) {
-            return session.t(.total) + "  " + String(session.items.filter { !Layout.isGap($0) }.count)
-        }
+        if n != session.itemCount { return session.t(.total) + "  " + String(session.itemCount) }
         if n <= session.pageSize { return session.t(.total) + "  \(n)" }
         let start = session.page * session.pageSize
         return "\(start + 1)–\(start + session.grid.count) \(session.t(.ofTotal)) \(n)"
@@ -177,23 +275,25 @@ struct LauncherView: View {
     private func section(_ id: String, _ title: String, _ icon: String) -> some View {
         let selected = session.section == id
         let hit = session.hovering == .group(id)
-        let button = Button { searching = false; session.go(id) } label: {
+        let button = Button { searching = false; session.openSection(id) } label: {
             HStack(spacing: 7) {
                 Image(systemName: icon)
-                Text(title)
-                if id == Layout.rare {
-                    Text("\(session.children(id).filter { !Layout.isGap($0) }.count)").font(.system(size: 11, weight: .medium))
+                if !compact { Text(title) }
+                if !compact && id == Layout.rare && session.manualCount > 0 {
+                    Text("\(session.manualCount)").font(.system(size: 11, weight: .medium))
                         .monospacedDigit().frame(minWidth: 18, minHeight: 18)
                         .background(Theme.surface.opacity(0.09), in: Capsule())
                 }
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: compact ? 15 : 13, weight: .medium))
             .foregroundStyle(selected || hit ? session.tint : Theme.muted)
-            .padding(.horizontal, 12)
-            .frame(height: 33)
+            .padding(.horizontal, compact ? 0 : 12)
+            .frame(minWidth: 36, minHeight: 33)
         }
         .buttonStyle(Press(fill: session.tint.opacity(hit ? 0.26 : (selected ? 0.105 : 0)),
                            radius: 11, border: session.tint.opacity(hit ? 0.8 : (selected ? 0.18 : 0))))
+        .accessibilityLabel(title)
+        .help(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         return Group {
             if id == Session.all || id == Session.recent { button }
@@ -207,7 +307,7 @@ struct LauncherView: View {
                 Text(session.t(.selectedCount, String(session.marked.count))).foregroundStyle(session.tint)
                 Menu(session.t(.moveTo)) {
                     ForEach([Layout.home, Layout.rare] + session.folders, id: \.self) { place in
-                        if session.orderedSelection.allSatisfy({ session.layout.canMove($0, to: place) }) {
+                        if session.orderedSelection.allSatisfy({ session.canMove($0, to: place) }) {
                             Button(session.pathTitle(place)) { session.move(first, into: place) }
                         }
                     }
@@ -226,7 +326,9 @@ struct LauncherView: View {
                 }
             } else {
                 Image(systemName: session.hovering == nil ? "cursorarrow" : "hand.draw")
-                Text(hint).lineLimit(1).minimumScaleFactor(0.8)
+                CursorContent(cursor: session.cursor) { id in
+                    Text(hint(for: id)).lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
             Spacer()
             if session.pageCount > 1 {
@@ -264,7 +366,7 @@ struct LauncherView: View {
         .accessibilityLabel(by > 0 ? session.t(.nextPage) : session.t(.previousPage))
     }
 
-    private var hint: String {
+    private func hint(for selection: String?) -> String {
         switch session.hovering {
         case .slot: return session.t(.moveSlot)
         case .center(let id): return session.layout.titles[id] == nil ? session.t(.createFolder) : session.t(.moveToFolder, session.label(id))
@@ -273,10 +375,11 @@ struct LauncherView: View {
         case .group(let id): return session.t(.moveToFolder, session.label(id))
         case nil:
             if session.preferences.desktop.locked { return session.t(.lockedHint) }
-            if session.group == Session.recent && !session.searching { return session.t(.recentHint) }
-            if let id = session.selection, session.searching || session.catalogView {
-                return session.pathTitle(id)
+            if let id = selection, session.searching || session.catalogView {
+                return session.pathTitle(id) + (session.dateLabel(id).map { "  ·  " + $0 } ?? "")
             }
+            if session.group == Session.recent && !session.searching { return session.t(.recentHint) }
+            if session.group == Session.suggestions && !session.searching { return session.t(.suggestionsHint) }
             if session.group == Layout.rare { return session.t(.rareHint) }
             if session.canArrange { return session.t(.dragHint) + "    ·    " + session.t(.quickHint) }
             return session.t(.menuHint)
@@ -285,8 +388,51 @@ struct LauncherView: View {
 }
 
 
+private struct CursorContent<Content: View>: View {
+    @ObservedObject var cursor: Session.Cursor
+    @ViewBuilder let content: (String?) -> Content
+    var body: some View { content(cursor.id) }
+}
+
+private struct SmartBar: View {
+    @ObservedObject var session: Session
+
+    var body: some View {
+        let recent = session.group == Session.recent
+        HStack(spacing: 10) {
+            if session.rareSection {
+                Picker(session.t(.rare), selection: Binding(get: { session.group }, set: session.go)) {
+                    Text(session.t(.suggestions) + "  \(session.suggestedIDs.count)").tag(Session.suggestions)
+                    Text(session.t(.manualRare) + "  \(session.manualCount)").tag(Layout.rare)
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 264)
+                .accessibilityLabel(session.t(.rare))
+                Spacer()
+            }
+            if recent || session.group == Session.suggestions {
+                Text(session.t(recent ? .addedDate : .lastUsed)).foregroundStyle(Theme.muted)
+                Picker(session.t(.timeRange), selection: recent ? $session.preferences.recentDays : $session.preferences.rareDays) {
+                    ForEach(recent ? Preferences.recentPeriods : Preferences.rarePeriods, id: \.self) { days in
+                        Text(session.t(.days, String(days))).tag(days)
+                    }
+                }
+                .labelsHidden().frame(width: 102).accessibilityLabel(session.t(.timeRange))
+            }
+            if recent { Spacer() }
+            Button { session.refresh() } label: {
+                Label(session.t(.rescan), systemImage: "arrow.clockwise").padding(.horizontal, 10).frame(height: 28)
+            }
+            .buttonStyle(Press(fill: Theme.surface.opacity(0.055), radius: 8))
+            .help(session.t(.rescan) + "  ⌘R")
+        }
+        .padding(.horizontal, 5)
+        .font(.system(size: 12, weight: .medium))
+    }
+}
+
 private struct PageMenu: View {
     @ObservedObject var session: Session
+    private var compact: Bool { session.preferences.compactHeader }
 
     var body: some View {
         Menu {
@@ -306,14 +452,15 @@ private struct PageMenu: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "rectangle.stack")
-                Text(session.pageTitle(session.page)).lineLimit(1)
+                Image(systemName: "rectangle.stack").font(.system(size: compact ? 15 : 12, weight: .medium))
+                if !compact { Text(session.pageTitle(session.page)).lineLimit(1) }
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .frame(width: 149).help(session.t(.movePages))
+        .frame(width: compact ? 46 : 149, height: compact ? 34 : nil)
+        .help(compact ? session.t(.movePages) + " · " + session.pageTitle(session.page) : session.t(.movePages))
         .accessibilityLabel(session.pageTitle(session.page))
     }
 }

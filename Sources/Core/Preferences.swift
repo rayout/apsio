@@ -85,12 +85,75 @@ struct DesktopOptions: Codable, Equatable {
     }
 }
 
+enum MotionSpeed: String, Codable, CaseIterable {
+    case automatic, smooth, quick, off
+
+    var title: Phrase {
+        switch self {
+        case .automatic: return .motionAuto
+        case .smooth: return .motionSmooth
+        case .quick: return .motionQuick
+        case .off: return .motionOff
+        }
+    }
+}
+
+enum MotionEffect: String, Codable, CaseIterable {
+    case window, pages, folders, panels
+
+    var title: Phrase {
+        switch self {
+        case .window: return .motionWindow
+        case .pages: return .motionPages
+        case .folders: return .motionFolders
+        case .panels: return .motionPanels
+        }
+    }
+}
+
+struct MotionOptions: Codable, Equatable {
+    var speed: MotionSpeed = .automatic
+    private var disabled: Set<MotionEffect> = []
+
+    subscript(_ effect: MotionEffect) -> Bool {
+        get { !disabled.contains(effect) }
+        set {
+            if newValue { disabled.remove(effect) }
+            else { disabled.insert(effect) }
+        }
+    }
+
+    func duration(_ effect: MotionEffect, reduceMotion: Bool) -> TimeInterval {
+        guard !reduceMotion, self[effect] else { return 0 }
+        let base: TimeInterval
+        switch effect {
+        case .window: base = 0.16
+        case .pages: base = 0.20
+        case .folders: base = 0.18
+        case .panels: base = 0.16
+        }
+        switch speed {
+        case .automatic: return base
+        case .smooth: return base * 1.25
+        case .quick: return base * 0.60
+        case .off: return 0
+        }
+    }
+}
+
 struct Preferences: Equatable {
     var desktop = DesktopOptions()
+    var motion = MotionOptions()
     var language: Language = .system
     var theme: Appearance = .dark
     var iconSize: Double = 76
     var showLabels = true
+    var compactHeader = false
+    var automaticUpdateChecks = false
+    static let rarePeriods = [30, 60, 90]
+    static let recentPeriods = [7, 14, 30]
+    var rareDays = 30
+    var recentDays = 30
     var fullscreen = false
     static let sizes = 52.0...80.0
 
@@ -102,21 +165,36 @@ struct Preferences: Equatable {
             desktop = value
             desktop.normalize()
         }
+        if let data = defaults.data(forKey: "motionOptions"),
+           let value = try? JSONDecoder().decode(MotionOptions.self, from: data) {
+            motion = value
+        }
         language = Language(rawValue: defaults.string(forKey: "interfaceLanguage") ?? "") ?? .system
         theme = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .dark
         let size = defaults.double(forKey: "gridIconSize")
         if Self.sizes.contains(size) { iconSize = size }
         fullscreen = defaults.bool(forKey: "fullscreen")
+        compactHeader = defaults.bool(forKey: "compactHeader")
+        automaticUpdateChecks = defaults.bool(forKey: "automaticUpdateChecks")
+        let rare = defaults.integer(forKey: "rareDays")
+        let recent = defaults.integer(forKey: "recentDays")
+        if Self.rarePeriods.contains(rare) { rareDays = rare }
+        if Self.recentPeriods.contains(recent) { recentDays = recent }
         showLabels = defaults.object(forKey: "showLabels") as? Bool ?? true
     }
 
     func save(to defaults: UserDefaults) {
         defaults.set(try? JSONEncoder().encode(desktop), forKey: "desktopOptions")
+        defaults.set(try? JSONEncoder().encode(motion), forKey: "motionOptions")
         defaults.set(language.rawValue, forKey: "interfaceLanguage")
         defaults.set(theme.rawValue, forKey: "appearance")
         defaults.set(iconSize, forKey: "gridIconSize")
         defaults.set(fullscreen, forKey: "fullscreen")
         defaults.set(showLabels, forKey: "showLabels")
+        defaults.set(compactHeader, forKey: "compactHeader")
+        defaults.set(automaticUpdateChecks, forKey: "automaticUpdateChecks")
+        defaults.set(rareDays, forKey: "rareDays")
+        defaults.set(recentDays, forKey: "recentDays")
     }
 }
 
@@ -141,13 +219,26 @@ enum Phrase: String, CaseIterable {
     case invisible, reopenHint, login, loginPending, loginFailed, capture
     case keyHint, badKey, editKey, columns, rows, accent
     case opacity, fullscreen, lockLayout, lockedHint, recent, recentHint
+    case suggestions, manualRare, suggestionsHint, noSuggestions, rareEmptyHint, noRecent, timeRange, days, lastUsed, addedDate
     case favorite, unfavorite, favorites, selectedCount, clearMarks, select
     case locate, pageName, addPage, renamePage, clearName, emptyPage
     case needsPageName, insertGap, removeGap, compact, moveSlot, styleFolder
     case emoji, noColor, honey, lilac, sea, coral
+    case iconGallery, iconEmoji, iconPicture, iconAuto, automaticIcon, choosePicture, replacePicture, dropPicture
+    case invalidPicture, largePicture, largeLayout, pictureFit, pictureFill, folderColor
+    case artWork, artCode, artDesign, artPhoto, artGames, artMusic, artVideo, artChat
+    case artWeb, artTools, artFinance, artStudy, artFiles, artModeling, artSecurity, artSpace
     case sky, rose, exportLayout, importLayout, confirmImport, importDetails
     case restore, badBackup, dropFailed, undoLayout, redoLayout, quickHint
     case layoutSize, showLauncher, movePages, openShortcut
+    case dockApps, dockConfigure, dockReplace, dockRestore, dockReplaceHint, dockRestoreHint
+    case dockKeepSpotlight, dockRestart, dockMissing, dockConflict, dockUnavailable, dockInstall
+    case dockChanged, dockFailure, dockRelogin, dockReplaced, dockRestored
+    case compactHeader, compactHeaderHint
+    case motion, motionSpeed, motionAuto, motionSmooth, motionQuick, motionOff
+    case motionWindow, motionPages, motionFolders, motionPanels, motionReduced
+    case updates, automaticChecks, updateHint, checkNow, checking, updateAvailable
+    case upToDate, checkFailed, lastChecked, openRelease, checkPrompt
     case shortcutBusy, shortcutSystem, shortcutReserved, manualShortcut, modifierHint, lime
 
     var isShortcutIssue: Bool {
@@ -175,6 +266,7 @@ struct Strings {
 
     func text(_ key: Phrase, _ value: String = "") -> String {
         let template = values[key.rawValue] ?? key.rawValue
+        guard template.utf8.contains(UInt8(ascii: "%")) else { return template }
         return template.replacingOccurrences(of: "%@", with: value)
     }
 }

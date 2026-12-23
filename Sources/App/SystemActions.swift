@@ -143,7 +143,7 @@ extension SystemActions {
                 guard answer == .OK, let url = panel.url else { return }
                 do {
                     let attrs = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-                    guard attrs.isRegularFile == true, let size = attrs.fileSize, size <= 16_000_000 else {
+                    guard attrs.isRegularFile == true, let size = attrs.fileSize, size <= Layout.backupByteLimit else {
                         throw Issue(.badBackup)
                     }
                     let data = try Data(contentsOf: url)
@@ -168,7 +168,7 @@ extension SystemActions {
                     guard url.standardizedFileURL.resolvingSymlinksInPath() != session.store.file.standardizedFileURL.resolvingSymlinksInPath()
                     else { throw Issue(.saveFailed) }
                     try session.layout.backup().write(to: url, options: .atomic)
-                } catch { session.notice = Session.Notice(key: .saveFailed) }
+                } catch { session.notice = Session.Notice(key: (error as? Issue)?.key ?? .saveFailed) }
             }
         }
     }

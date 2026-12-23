@@ -7,7 +7,7 @@ swift=(xcrun swiftc -swift-version 5 -parse-as-library)
 compiler=("${swift[@]}" -target "$(uname -m)-$platform")
 icon=.build/ProjectResume.icns
 if [[ ! -s "$icon" || Tools/Icon.swift -nt "$icon" || Sources/App/Orbit.swift -nt "$icon" ]]; then
-    "${compiler[@]}" Sources/Core/{Layout,Catalog,Preferences}.swift Sources/App/Orbit.swift Tools/Icon.swift -o .build/MakeIcon
+    "${compiler[@]}" Sources/Core/{Layout,FolderStyle,Catalog,Preferences}.swift Sources/App/Orbit.swift Tools/Icon.swift -o .build/MakeIcon
     .build/MakeIcon .build/ProjectResume.iconset
     iconutil --convert icns --output "$icon" .build/ProjectResume.iconset
 fi
@@ -18,19 +18,19 @@ if [[ "${1:-}" == "--window-tests" ]]; then
     app=".build/WindowTests.app"
     id="$id.windowtests"
     sources+=(-D WINDOW_TESTS Tests/WindowTests.swift)
-elif [[ "${1:-}" == "--universal" ]]; then
+elif [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     mkdir -p .build/distribution
     stage="$(mktemp -d .build/distribution/package.XXXXXX)"
     app="$stage/Apsio.app"
 elif [[ $# -ne 0 ]]; then
-    echo "Usage: ./build.sh [--window-tests | --universal]" >&2
+    echo "Usage: ./build.sh [--window-tests | --universal | --dmg]" >&2
     exit 2
 fi
 if [[ -e "$app" && "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != "$id" ]]; then
     echo "Путь занят другим приложением — $app" >&2
     exit 1
 fi
-if [[ "${1:-}" == "--universal" ]]; then
+if [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     for arch in arm64 x86_64; do
         "${swift[@]}" -target "$arch-$platform" -O -whole-module-optimization "${sources[@]}" -o "$stage/$arch"
     done
@@ -58,10 +58,27 @@ plutil -lint "$contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
 echo "$PWD/$app"
-if [[ "${1:-}" == "--universal" ]]; then
+if [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     version="$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")"
     archive=".build/distribution/Apsio-$version-universal.zip"
     ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$stage/archive.zip"
     mv -f "$stage/archive.zip" "$archive"
     shasum -a 256 "$archive"
+fi
+if [[ "${1:-}" == "--dmg" ]]; then
+    image="Apsio-$version-universal.dmg"
+    tools="$PWD/.build/dmg-python"
+    if [[ ! -f "$tools/dmgbuild/__init__.py" || Tools/dmg-requirements.txt -nt "$tools/.ready" ]]; then
+        python3 -m pip --isolated --disable-pip-version-check install --only-binary=:all: --no-cache-dir \
+            --target "$tools" --no-compile --upgrade -r Tools/dmg-requirements.txt
+        touch "$tools/.ready"
+    fi
+    "${compiler[@]}" Sources/Core/{Layout,FolderStyle,Catalog,Preferences}.swift Sources/App/Orbit.swift Tools/Installer.swift -o .build/MakeInstaller
+    .build/MakeInstaller "$stage" "$version"
+    PYTHONPATH="$tools" python3 -m dmgbuild -s Tools/dmg-settings.py -D "app=$PWD/$app" \
+        -D "background=$PWD/$stage/install.png" Apsio "$stage/installer.dmg"
+    hdiutil verify "$stage/installer.dmg"
+    mv -f "$stage/installer.dmg" "$image"
+    echo "$PWD/$image"
+    shasum -a 256 "$image"
 fi

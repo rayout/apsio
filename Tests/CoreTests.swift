@@ -15,7 +15,7 @@ struct CoreTests {
         throw Issue("Ожидался отказ — \(message)")
     }
 
-    static func main() throws {
+    static func main() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent("apsio-\(UUID().uuidString)")
         defer { try? files.removeItem(at: folder) }
@@ -40,6 +40,43 @@ struct CoreTests {
         preferences.showLabels = false
         preferences.save(to: defaults)
         try check("Язык, тема, подписи и размер сохраняются", Preferences(from: defaults) == preferences)
+        try check("Старая конфигурация сохраняет обычную шапку", !Preferences(from: defaults).compactHeader)
+        preferences.compactHeader = true
+        preferences.save(to: defaults)
+        try check("Компактная шапка сохраняется с остальными настройками", Preferences(from: defaults) == preferences)
+        defaults.removeObject(forKey: "motionOptions")
+        try check("Предыдущая версия настроек получает автоматические переходы", Preferences(from: defaults) == preferences)
+        var motion = MotionOptions()
+        for effect in MotionEffect.allCases {
+            let normal = motion.duration(effect, reduceMotion: false)
+            motion.speed = .smooth
+            let smooth = motion.duration(effect, reduceMotion: false)
+            motion.speed = .quick
+            let quick = motion.duration(effect, reduceMotion: false)
+            try check("Скорость перехода \(effect)", 0 < quick && quick < normal && normal < smooth && smooth <= 0.25)
+            motion[effect] = false
+            try check("Независимый переключатель \(effect)", MotionEffect.allCases.allSatisfy {
+                (motion.duration($0, reduceMotion: false) == 0) == ($0 == effect)
+            })
+            motion[effect] = true
+            for speed in MotionSpeed.allCases {
+                motion.speed = speed
+                try check("Уменьшение движения \(effect) / \(speed)", motion.duration(effect, reduceMotion: true) == 0)
+            }
+            try check("Все переходы отключены", motion.duration(effect, reduceMotion: false) == 0)
+            motion.speed = .automatic
+        }
+        preferences.motion.speed = .smooth
+        preferences.motion[.panels] = false
+        preferences.motion.speed = .off
+        preferences.save(to: defaults)
+        var restoredMotion = Preferences(from: defaults).motion
+        restoredMotion.speed = .quick
+        try check("Отключение и включение сохраняет выбор эффектов", !restoredMotion[.panels] && restoredMotion[.pages])
+        defaults.set(Data("bad".utf8), forKey: "motionOptions")
+        preferences.motion = MotionOptions()
+        try check("Сбой чтения анимаций не сбрасывает остальные настройки", Preferences(from: defaults) == preferences)
+        defaults.removeObject(forKey: "compactHeader")
         defaults.set("bad", forKey: "interfaceLanguage")
         defaults.set("bad", forKey: "appearance")
         defaults.set(666, forKey: "gridIconSize")
@@ -52,10 +89,11 @@ struct CoreTests {
                 && !strings.values.values.contains(where: \.isEmpty))
             try check("Подстановка имени и номера \(language.rawValue)",
                       [Phrase.page, .moveToPage, .moveToFolder, .dissolveInfo, .launchFailed,
-                       .shortcutBusy, .shortcutSystem, .shortcutReserved].allSatisfy {
+                       .days, .updateAvailable, .lastChecked, .shortcutBusy, .shortcutSystem, .shortcutReserved].allSatisfy {
                           strings.text($0, "%@–Mixed").contains("%@–Mixed")
                       })
         }
+        try await folderTests(in: folder.appendingPathComponent("folder-art"))
         let utility = Installed(url: URL(fileURLWithPath: "/System/Applications/Utilities/MockUtility.app"),
                                 bundle: "mock.utility", name: "Mock Utility")
         var named = Layout.initial([utility])
@@ -293,6 +331,7 @@ struct CoreTests {
         try check("Нельзя передать приложение или внешний адрес вместо файла",
                   !model.documents([URL(string: "https://example.com")!], to: a) && !model.documents([examples[0].url], to: b))
         try check("Файл отправлен только выбранной программе", model.documents([doc], to: b) && received == [doc] && chosen == b)
+        try await performanceTests(in: folder.appendingPathComponent("performance"))
         print("Core OK — \(total)")
     }
 }

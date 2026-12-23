@@ -43,3 +43,33 @@ zoom.addEventListener('click', event => {
 viewer.addEventListener('click', event => {
   if (event.target === viewer) viewer.close();
 });
+
+const watch = document.querySelector('#watch');
+const cinema = document.querySelector('#cinema');
+const film = document.querySelector('#film');
+const playbackError = document.querySelector('#playback-error');
+
+watch.addEventListener('click', event => {
+  if (!plainClick(event) || !cinema.showModal || !film.canPlayType('video/mp4')) return;
+  event.preventDefault();
+  playbackError.hidden = true;
+  cinema.showModal();
+  // Keep the entire movie off the initial page load, even on a fast connection.
+  if (!film.hasAttribute('src')) film.src = watch.href;
+  film.play().catch(error => {
+    if (cinema.open && error.name !== 'AbortError') playbackError.hidden = false;
+  });
+});
+
+film.addEventListener('error', () => {
+  if (cinema.open) playbackError.hidden = false;
+});
+cinema.addEventListener('click', event => {
+  if (event.target === cinema) cinema.close();
+});
+cinema.addEventListener('close', () => {
+  film.pause();
+  film.removeAttribute('src');
+  film.load();
+  watch.focus({ preventScroll: true });
+});

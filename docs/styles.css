@@ -40,6 +40,17 @@ nav a { min-height: 44px; gap: .38em; color: #d3d2d3 }
 nav a:hover, .text-link:hover { color: var(--lime) }
 .repo { border-radius: 100px; border: 1px solid #ffffff3d; padding: 0 20px; color: var(--text); background: #ffffff03 }
 .repo:hover { border-color: var(--lime) }
+.languages {
+  display: inline-flex; gap: 2px; padding: 3px; border-radius: 100px;
+  background: #ffffff06; border: 1px solid var(--line);
+}
+.languages a {
+  justify-content: center; min-height: 34px; min-width: 40px; border-radius: inherit;
+  font-size: .79rem; letter-spacing: .025em; font-weight: 600; color: var(--muted);
+}
+.languages [aria-current] { color: var(--lime); background: #c9f74519 }
+html:lang(ru) h1 { font-size: clamp(52px, 6vw, 91px) }
+html:lang(ru) .lead { max-width: 22em }
 .hero {
   position: relative;
   padding: clamp(65px, 7.5vw, 115px) 0 clamp(80px, 8.5vw, 140px);
@@ -68,7 +79,16 @@ h1 {
 em { color: var(--lime); font: italic 1.02em/.99 Georgia, "Times New Roman", serif; letter-spacing: -.059em }
 p { color: var(--muted); line-height: 1.6 }
 .lead { font-size: clamp(17px, 1.37vw, 21px); max-width: 21.3em; line-height: 1.54; letter-spacing: -.015em }
-.actions { margin-top: 37px; gap: 22px }
+.actions { margin-top: 37px; gap: clamp(18px, 2vw, 30px); flex-wrap: wrap; row-gap: 9px }
+.watch {
+  display: inline-flex; align-items: center; gap: 9px; min-height: 48px;
+  font-weight: 580; letter-spacing: -.025em; white-space: nowrap;
+}
+.watch svg { color: var(--lime); transition: transform .18s }
+.watch span, .version { color: var(--muted); font-variant-numeric: tabular-nums }
+.watch span { font-size: .85rem; font-weight: 440; letter-spacing: 0 }
+.watch:hover { color: var(--lime) }
+.watch:hover svg { transform: scale(1.09) }
 .cta {
   display: inline-flex;
   justify-content: center;
@@ -78,15 +98,15 @@ p { color: var(--muted); line-height: 1.6 }
   min-height: 56px;
   border-radius: 999px;
   padding: 0 27px;
-  background: var(--lime);
+  background-color: var(--lime);
   color: #161a0e;
   letter-spacing: -.025em;
-  transition: background-color .18s, transform .18s;
+  transition: transform .18s, filter .18s;
 }
 .cta .icon { width: 20px; height: 20px; stroke-width: 2 }
-.cta:hover { background: #d8ff6d; transform: translateY(-2px) }
-.version { font-size: .875rem; line-height: 1.45; color: #e2e1de; font-variant-numeric: tabular-nums }
-.version span { display: block; color: #aaa9af }
+.cta:hover { filter: brightness(1.08); transform: translateY(-2px) }
+.version { margin-top: 14px; font-size: .86rem; line-height: 1.45 }
+.version span { margin-inline: 4px }
 main { overflow-x: clip }
 .tour { min-width: 0; position: relative }
 .orbit { position: absolute; z-index: -1; pointer-events: none; width: 100%; aspect-ratio: 1560/1091; left: 0; top: 0 }
@@ -165,6 +185,17 @@ dialog img { width: min(94vw, 120vh, 1560px); height: auto; border-radius: 17px 
 dialog button { position: absolute; right: 0; top: max(-50px, calc(-8vh + 4px)) }
 @media (max-height: 590px) { dialog button { top: 5px; right: 5px } }
 dialog button:hover { color: var(--lime) }
+#cinema {
+  width: min(94vw, 1440px, calc((100vh - 116px) * 16 / 9));
+  width: min(94vw, 1440px, calc((100dvh - 116px) * 16 / 9));
+}
+#cinema button { top: -50px }
+#film {
+  display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: var(--bg);
+  border-radius: clamp(9px, 1.2vw, 20px); box-shadow: 0 20px 85px #000b, 0 0 0 1px var(--line);
+}
+#playback-error { position: absolute; top: 100%; left: 0; padding-block: 9px; font-size: .9rem }
+#playback-error a { color: var(--lime); text-decoration: underline }
 body:has(dialog[open]) { overflow: hidden }
 @media (min-width: 1520px) { .hero { padding-block: 118px } }
 @media (max-width: 1150px) {
@@ -184,7 +215,6 @@ body:has(dialog[open]) { overflow: hidden }
   .intro .eyebrow, .actions { justify-content: center }
   h1 { font-size: clamp(63px, 11vw, 90px); margin-block: 23px }
   .lead { max-width: 31rem; margin-inline: auto }
-  .version { text-align: left }
   .tour { max-width: 715px; margin-inline: auto }
   .orbit .icon { right: 9%; top: -7% }
   .pair { grid-template-columns: 1fr 1.2fr; column-gap: 6% }
@@ -204,10 +234,22 @@ body:has(dialog[open]) { overflow: hidden }
   .repo { padding-inline: 14px; min-height: 39px }
   footer nav { gap: 13px; font-size: .8rem }
 }
+@media (max-width: 965px) {
+  html:lang(ru) h1 { font-size: clamp(52px, 10.1vw, 86px) }
+  html:lang(ru) .lead { max-width: 29rem }
+}
+@media (max-width: 640px) {
+  header nav > a:first-child { display: none }
+}
 @media (max-width: 555px) {
   header { height: 72px }
-  header nav a:first-child { display: none }
+  header nav { gap: 12px }
+  .languages a { min-width: 36px; min-height: 31px }
   .hero { padding-block: 45px 47px }
+  html:lang(ru) h1 { font-size: clamp(39px, 13.5vw, 69px) }
+  html:lang(ru) .lead { max-width: 22rem }
+  html:lang(ru) .actions { gap: 13px }
+  html:lang(ru) .actions .cta { padding-inline: 19px; gap: 7px }
   .eyebrow { font-size: .675rem }
   h1 { font-size: clamp(52px, 15vw, 76px); line-height: 1.02; margin: 17px auto 19px }
   h2 { font-size: 2.45rem }
@@ -215,7 +257,8 @@ body:has(dialog[open]) { overflow: hidden }
   .intro { padding-bottom: 46px }
   .actions { gap: 17px; margin-top: 23px }
   .cta { min-height: 51px; padding-inline: 24px; font-size: 1rem }
-  .version { font-size: .82rem }
+  .version { margin-top: 10px; font-size: .82rem }
+  .watch { gap: 7px; font-size: .96rem }
   figcaption { margin-top: 18px }
   .views { width: 100%; gap: 0; border-radius: 17px }
   .views a { flex-direction: column; flex: 1; padding: 7px 1px; border-radius: 13px; gap: 3px; font-size: .72rem }
@@ -228,6 +271,29 @@ body:has(dialog[open]) { overflow: hidden }
   kbd { min-width: 28px; padding: 2px 7px }
   footer { padding-block: 23px 34px; flex-direction: column; gap: 14px }
   footer nav { gap: 25px }
+}
+@media (max-height: 540px) and (min-width: 550px) {
+  #cinema { width: min(calc(100vw - 120px), 156vh); width: min(calc(100vw - 120px), 156dvh) }
+  #cinema button { top: 0; right: -52px }
+  #playback-error { top: 0; background: var(--bg); width: 100%; text-align: center }
+}
+@media (max-width: 470px) {
+  header nav > a[href="#faq"] { display: none }
+  html:lang(ru) .watch span { display: none }
+  html:lang(ru) footer nav { gap: 15px; flex-wrap: wrap; justify-content: center }
+}
+@media (max-width: 380px), (min-width: 966px) and (max-width: 1060px) {
+  .watch span { display: none }
+}
+@media (max-width: 350px) {
+  .actions { gap: 11px }
+  .actions .cta { padding-inline: 15px; gap: 6px }
+  header nav { gap: 7px }
+  header .brand { gap: 3px; font-size: 1.16rem }
+  header .repo { padding-inline: 10px }
+  .languages a { min-width: 33px }
+  html:lang(ru) .actions .cta { padding-inline: 12px }
+  html:lang(ru) .actions .watch { font-size: .91rem }
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }

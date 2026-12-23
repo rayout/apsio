@@ -2,7 +2,9 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var session: Session
+    @ObservedObject var updates: UpdateChecker
     @ViewState private var choosingKey = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -21,44 +23,56 @@ struct SettingsView: View {
             .font(.system(size: 21, weight: .semibold))
 
             HStack(spacing: 4) {
-                ForEach([Phrase.general, .design, .gridOptions], id: \.self) { tab in
-                    let selected = session.pane == tab
+                ForEach([Phrase.general, .design, .gridOptions, .motion, .updates], id: \.self) { tab in
+                    let selected = session.pane == tab || (tab == .general && session.pane == .dockApps)
                     Button {
                         session.recording = false
                         session.pane = tab
                     } label: {
                         Text(session.t(tab)).font(.system(size: 13, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.82)
                             .foregroundStyle(selected ? session.tint : Theme.muted)
                             .frame(maxWidth: .infinity).frame(height: 32)
                     }
                     .buttonStyle(Press(fill: selected ? session.tint.opacity(0.13) : .clear, radius: 8))
+                    .overlay(alignment: .topTrailing) {
+                        if tab == .updates && session.preferences.automaticUpdateChecks && updates.unread {
+                            UpdateDot(tint: session.tint)
+                        }
+                    }
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             .padding(3).background(Theme.surface.opacity(0.055), in: RoundedRectangle(cornerRadius: 11))
             Group {
                 switch session.pane {
+                case .dockApps: DockSettings(session: session)
                 case .design: design
                 case .gridOptions: grid
+                case .motion: motion
+                case .updates: UpdateSettings(session: session, updates: updates)
                 default: general
                 }
             }
             .frame(minHeight: 287, alignment: .top)
             divider
             HStack {
-                Button(action: session.resetPreferences) {
-                    Text(session.t(.reset)).foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 8).frame(height: 32)
+                if session.pane == .dockApps {
+                    Button { session.pane = .general } label: {
+                        Label(session.t(.general), systemImage: "chevron.left").foregroundStyle(Theme.muted)
+                            .padding(.horizontal, 8).frame(height: 32)
+                    }
+                    .buttonStyle(Press())
+                } else {
+                    resetButton
                 }
-                .buttonStyle(Press())
-                .disabled(session.preferences == Preferences() && !session.shortcutEnabled)
-                .help(session.t(.resetTip))
                 Spacer()
                 Button(action: session.toggleSettings) {
-                    Text(session.t(.done)).foregroundStyle(Theme.base).fontWeight(.semibold)
+                    Text(session.t(.done)).foregroundStyle(session.pane == .dockApps ? Theme.text : Theme.base)
+                        .fontWeight(.semibold)
                         .padding(.horizontal, 21).frame(height: 34)
                 }
-                .buttonStyle(Press(fill: session.tint))
+                .buttonStyle(Press(fill: session.pane == .dockApps ? Theme.surface.opacity(0.08) : session.tint))
             }
         }
         .font(.system(size: 14))
@@ -71,8 +85,18 @@ struct SettingsView: View {
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.line).allowsHitTesting(false))
     }
 
+    private var resetButton: some View {
+        Button(action: session.resetPreferences) {
+            Text(session.t(.reset)).foregroundStyle(Theme.muted)
+                .padding(.horizontal, 8).frame(height: 32)
+        }
+        .buttonStyle(Press())
+        .disabled(session.preferences == Preferences() && !session.shortcutEnabled)
+        .help(session.t(.resetTip))
+    }
+
     private var general: some View {
-        VStack(spacing: 13) {
+        VStack(spacing: 10) {
             HStack {
                 rowTitle(.language, "globe")
                 Spacer()
@@ -96,6 +120,25 @@ struct SettingsView: View {
             if session.preferences.desktop.icons == .invisible {
                 Text(session.t(.reopenHint)).font(.callout).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            }
+            if DockSettings.available {
+                HStack {
+                    rowTitle(.dockApps, "dock.rectangle")
+                    Spacer()
+                    Button {
+                        session.recording = false
+                        session.pane = .dockApps
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(session.t(.dockConfigure))
+                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        }
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(session.tint)
+                        .padding(.horizontal, 10).frame(height: 27)
+                    }
+                    .buttonStyle(Press(fill: session.tint.opacity(0.09), radius: 7))
+                    .accessibilityLabel(session.t(.dockApps) + " · " + session.t(.dockConfigure))
+                }
             }
             divider
             HStack {
@@ -185,6 +228,49 @@ struct SettingsView: View {
                 Text("\(Int((session.preferences.desktop.opacity * 100).rounded()))%")
                     .foregroundStyle(Theme.muted).monospacedDigit().frame(width: 43)
             }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    rowTitle(.compactHeader, "rectangle.topthird.inset.filled")
+                    Text(session.t(.compactHeaderHint))
+                        .font(.callout).foregroundStyle(Theme.muted).padding(.leading, 28)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle(session.t(.compactHeader), isOn: $session.preferences.compactHeader)
+                    .toggleStyle(.switch).labelsHidden()
+                    .accessibilityLabel(session.t(.compactHeader))
+                    .accessibilityHint(session.t(.compactHeaderHint))
+            }
+        }
+    }
+
+    private var motion: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                rowTitle(.motionSpeed, "speedometer")
+                Picker(session.t(.motionSpeed), selection: $session.preferences.motion.speed) {
+                    ForEach(MotionSpeed.allCases, id: \.self) { speed in
+                        Text(session.t(speed.title)).tag(speed)
+                    }
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                .accessibilityLabel(session.t(.motionSpeed))
+            }
+            divider
+            ForEach(MotionEffect.allCases, id: \.self) { effect in
+                HStack {
+                    rowTitle(effect.title, effect.symbol)
+                    Spacer()
+                    Toggle(session.t(effect.title), isOn: $session.preferences.motion[effect])
+                        .toggleStyle(.switch).labelsHidden()
+                        .accessibilityLabel(session.t(effect.title))
+                }
+                .disabled(session.preferences.motion.speed == .off || reduceMotion)
+            }
+            if reduceMotion {
+                Text(session.t(.motionReduced)).font(.callout).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -267,6 +353,17 @@ struct SettingsView: View {
                            radius: 13, border: selected ? session.tint : Theme.line))
         .accessibilityLabel(session.t(mode.title))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private extension MotionEffect {
+    var symbol: String {
+        switch self {
+        case .window: return "macwindow"
+        case .pages: return "rectangle.portrait.on.rectangle.portrait"
+        case .folders: return "folder"
+        case .panels: return "slider.horizontal.3"
+        }
     }
 }
 
