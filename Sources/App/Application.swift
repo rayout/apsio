@@ -1,0 +1,432 @@
+import AppKit
+import SwiftUI
+import Carbon.HIToolbox
+
+@main
+struct Apsio {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+final class LauncherWindow: NSWindow {
+    var session: Session!
+
+    let pointer = GridPointer()
+    private var lastTurn: TimeInterval = 0
+    private var scroll: CGFloat = 0
+    private var turned = false
+
+    override func miniaturize(_ sender: Any?) {
+        if session.preferences.desktop.icons == .dockAndMenu { super.miniaturize(sender) }
+        else { orderOut(nil) }
+    }
+
+    private func consumeShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, !event.isARepeat, let session,
+              attachedSheet == nil, NSApp.modalWindow == nil else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let code = Int(event.keyCode)
+        if session.showingSettings && session.recording {
+            session.recording = false
+            if code == kVK_Escape { return true }
+            session.chooseKey(KeyBinding(event: event))
+            return true
+        }
+        guard !session.modal else { return false }
+        if mods == .command && code == kVK_Return, let selected = session.selection {
+            session.locate(selected)
+            return true
+        }
+        if code == kVK_ANSI_Z && (mods == .command || mods == [.command, .shift]),
+           !(firstResponder is NSTextView) {
+            session.history(redo: mods.contains(.shift))
+            return true
+        }
+        return false
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if consumeShortcut(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.window === self, NSApp.modalWindow == nil, attachedSheet == nil
+        else { return super.sendEvent(event) }
+        if consumeShortcut(event) { return }
+        if session.showingSettings {
+            if event.type == .keyDown && Int(event.keyCode) == kVK_Escape {
+                if !event.isARepeat { session.toggleSettings() }
+                return
+            }
+            return super.sendEvent(event)
+        }
+        if event.type == .leftMouseDown || event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            if pointer.track(event, in: session, height: contentView?.bounds.height ?? Theme.height) { return }
+        }
+        if pointer.tracking && event.type == .keyDown {
+            if Int(event.keyCode) == kVK_Escape { pointer.cancel(session) }
+            return
+        }
+        if event.type == .scrollWheel && pointer.tracking { return }
+        if event.type == .scrollWheel, session.editing == nil {
+            if event.momentumPhase != [] { return }
+            if event.phase == .began { turned = false; scroll = 0 }
+            if event.phase == .ended || event.phase == .cancelled { turned = false; scroll = 0; return }
+            guard !turned else { return }
+            let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ?
+                event.scrollingDeltaX : event.scrollingDeltaY
+            let precise = event.hasPreciseScrollingDeltas
+            scroll += delta
+            if (precise ? abs(scroll) > 24 : abs(scroll) > 0) && event.timestamp - lastTurn > 0.22 {
+                session.showPage(session.page + (scroll < 0 ? 1 : -1))
+                turned = event.phase != []
+                lastTurn = event.timestamp
+                scroll = 0
+            }
+            return
+        }
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        let key = Int(event.keyCode)
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let field = firstResponder as? NSTextView
+        if field?.hasMarkedText() == true { return super.sendEvent(event) }
+        if key == kVK_Escape && modifiers.isEmpty {
+            if !event.isARepeat { session.back() }
+            return
+        }
+        if session.editing != nil {
+            if key == kVK_Return || key == kVK_ANSI_KeypadEnter {
+                if !event.isARepeat { session.submit() }
+                return
+            }
+            return super.sendEvent(event)
+        }
+        if modifiers == .option && [kVK_LeftArrow, kVK_RightArrow].contains(key) && session.canArrange && session.selection != nil {
+            session.shift(key == kVK_LeftArrow ? -1 : 1)
+            return
+        }
+        if modifiers.isEmpty {
+            switch key {
+            case kVK_UpArrow: session.navigate(-session.columns); return
+            case kVK_DownArrow: session.navigate(session.columns); return
+            case kVK_LeftArrow, kVK_RightArrow:
+                if field == nil || session.query.isEmpty {
+                    session.navigate(key == kVK_LeftArrow ? -1 : 1)
+                    return
+                }
+            case kVK_PageDown: session.showPage(session.page + 1); return
+            case kVK_PageUp: session.showPage(session.page - 1); return
+            case kVK_Return, kVK_ANSI_KeypadEnter:
+                if !event.isARepeat { session.activate(session.selection) }
+                return
+            default: break
+            }
+        }
+        if field == nil, modifiers.subtracting(.shift).isEmpty,
+           let text = event.characters, text.rangeOfCharacter(from: .alphanumerics) != nil {
+            session.query += text
+            session.focusRequest += 1
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
+    private(set) var window: LauncherWindow!
+    private(set) var session: Session!
+    private(set) var statusItem: NSStatusItem?
+    var hasMenuIcon: Bool { statusItem != nil }
+    private let shortcut = Shortcut()
+    private let enabledKey = "useGlobalShortcut"
+    #if WINDOW_TESTS
+    private let defaults = WindowTests.defaults
+    #else
+    private let defaults = UserDefaults.standard
+    #endif
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let preferences = Preferences(from: defaults)
+        #if WINDOW_TESTS
+        session = Session(store: WindowTests.store, catalog: WindowTests.catalog, preferences: preferences, open: WindowTests.open)
+        session.rescan = { WindowTests.catalog }
+        #else
+        session = Session(store: .standard, catalog: Catalog.scan(), preferences: preferences, open: SystemActions.open)
+        #endif
+
+        applyIconMode(preferences.desktop.icons)
+        window = LauncherWindow(contentRect: NSRect(x: 0, y: 0, width: Theme.width, height: Theme.height),
+                                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView, .resizable],
+                                backing: .buffered, defer: false)
+        window.session = session
+        window.delegate = self
+        window.minSize = NSSize(width: Theme.width, height: Theme.height)
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.isOpaque = false
+        session.hide = { [weak self] in self?.window.orderOut(nil) }
+        window.title = "Apsio"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        setAppearance(preferences.theme)
+        session.preferencesChanged = { [weak self] previous, next in
+            guard let self else { return }
+            next.save(to: self.defaults)
+            if previous.theme != next.theme { self.setAppearance(next.theme) }
+            if previous.language != next.language || previous.desktop.hotkey != next.desktop.hotkey { self.setupMenus() }
+            if previous.desktop.icons != next.desktop.icons { self.applyIconMode(next.desktop.icons) }
+        }
+        session.changeShortcut = { [weak self] desired in self?.setShortcut(desired) }
+        session.requestLogin = { [weak session] desired in
+            if let session { SystemActions.login(desired, session: session) }
+        }
+        session.requestFullscreen = { [weak self] desired in
+            guard let self, self.window.styleMask.contains(.fullScreen) != desired else { return }
+            self.window.toggleFullScreen(nil)
+        }
+        session.backupAction = { [weak self] importing in
+            guard let self else { return }
+            SystemActions.backup(importing: importing, session: self.session, window: self.window)
+        }
+        #if !WINDOW_TESTS
+        session.openDocuments = { urls, item, done in SystemActions.launch(urls, using: item, completion: done) }
+        #endif
+        SystemActions.login(nil, session: session)
+        let view = NSHostingView(rootView: LauncherView(session: session, sessionPointer: window.pointer))
+        view.safeAreaRegions = []
+        view.sizingOptions = []
+        window.contentView = view
+        window.setContentSize(NSSize(width: Theme.width, height: Theme.height))
+        window.center()
+        setupMenus()
+        #if !WINDOW_TESTS
+        session.applyShortcut = { [weak self] key, activate in
+            guard let self else { return .shortcutUnavailable }
+            return self.shortcut.apply(key, activate: activate)
+        }
+        shortcut.onPress = { [weak self] in
+            guard let self else { return }
+            if self.session.recording {
+                self.session.recording = false
+                self.session.keyIssue = nil
+            } else { self.show() }
+        }
+        #endif
+        show()
+        if preferences.fullscreen {
+            DispatchQueue.main.async { [weak session] in session?.requestFullscreen(true) }
+        }
+        #if !WINDOW_TESTS
+        if defaults.bool(forKey: enabledKey) { setShortcut(true) }
+        #endif
+        #if WINDOW_TESTS
+        Task { @MainActor in await WindowTests.run(self) }
+        #endif
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { session.preferences.fullscreen = true }
+    func windowDidExitFullScreen(_ notification: Notification) { session.preferences.fullscreen = false }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { session.preferences.fullscreen = false }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { session.preferences.fullscreen = true }
+    func windowWillClose(_ notification: Notification) {
+        window.pointer.cancel(session)
+        if session.showingSettings { session.toggleSettings() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        show()
+        return false
+    }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        if let window, window.pointer.tracking { window.pointer.cancel(session) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        #if WINDOW_TESTS
+        WindowTests.cleanUpManualRun()
+        #endif
+        shortcut.disable()
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+    }
+
+    @objc func show() {
+        if !session.modal { session.reset(checkForUpdates: true) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if window.attachedSheet != nil { window.makeKeyAndOrderFront(nil); NSApp.activate(); return }
+        if !window.isVisible || !NSApp.isActive, let display = NSScreen.screens.first(where: {
+            $0.frame.contains(NSEvent.mouseLocation)
+        }), display != window.screen {
+            let frame = display.visibleFrame
+            window.setFrameOrigin(NSPoint(x: frame.midX - window.frame.width / 2,
+                                          y: frame.midY - window.frame.height / 2))
+        }
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        window.makeKeyAndOrderFront(nil)
+        if !session.modal { window.makeFirstResponder(nil) }
+        NSApp.activate()
+    }
+
+    private func setAppearance(_ theme: Appearance) {
+        switch theme {
+        case .system: window.appearance = nil
+        case .light: window.appearance = NSAppearance(named: .aqua)
+        case .dark: window.appearance = NSAppearance(named: .darkAqua)
+        }
+        window.backgroundColor = .clear
+    }
+
+    @objc private func settings() {
+        guard session.editing == nil else { return }
+        if !window.isVisible || window.isMiniaturized { show() }
+        window.pointer.cancel(session)
+        window.makeFirstResponder(nil)
+        session.toggleSettings()
+    }
+
+    @objc private func statusSettings() {
+        guard session.editing == nil else { return }
+        if !window.isKeyWindow { show() }
+        if !session.showingSettings { settings() }
+    }
+
+    @objc private func add() { session.createFolder() }
+    @objc private func focusSearch() { session.focusRequest += 1 }
+    @objc private func rescan() { Icons.clear(); session.refresh() }
+    @objc private func home() { session.go(Layout.home) }
+    @objc private func allApps() { session.go(Session.all) }
+    @objc private func rare() { session.go(Layout.rare) }
+    @objc private func recent() { session.go(Session.recent) }
+    @objc private func undoGrid() { session.history(redo: false) }
+    @objc private func redoGrid() { session.history(redo: true) }
+
+    @objc private func toggleShortcut() { setShortcut(!session.shortcutEnabled) }
+
+    private func setShortcut(_ enabled: Bool) {
+        session.recording = false
+        if enabled {
+            let key = session.preferences.desktop.hotkey
+            session.shortcutEnabled = session.checkShortcut(key, activate: true)
+            if let error = session.keyIssue, !session.showingSettings {
+                show()
+                session.notice = Session.Notice(key: error.phrase, context: key.display(session.strings))
+            }
+        } else {
+            shortcut.disable()
+            session.shortcutEnabled = false
+            session.keyIssue = nil
+            if session.notice?.key.isShortcutIssue == true { session.notice = nil }
+        }
+        defaults.set(session.shortcutEnabled, forKey: enabledKey)
+    }
+
+    private func applyIconMode(_ mode: IconMode) {
+        let policy: NSApplication.ActivationPolicy = mode == .dockAndMenu ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        if mode == .invisible {
+            if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+            statusItem = nil
+        } else if statusItem == nil {
+            setupStatusItem()
+        }
+        if let window, window.isVisible {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window.isVisible else { return }
+                self.window.makeKeyAndOrderFront(nil)
+                NSApp.activate()
+            }
+        }
+    }
+
+    @objc private func menuClick() {
+        guard let button = statusItem?.button else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            let menu = NSMenu()
+            menu.addItem(withTitle: session.t(.showLauncher), action: #selector(show), keyEquivalent: "").target = self
+            menu.addItem(withTitle: session.t(.settingsMenu), action: #selector(statusSettings), keyEquivalent: ",").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: session.t(.quit), action: #selector(NSApp.terminate(_:)), keyEquivalent: "q").target = NSApp
+            statusItem?.menu = menu
+            button.performClick(nil)
+            statusItem?.menu = nil
+        } else if window.isVisible && window.isKeyWindow && window.attachedSheet == nil {
+            window.orderOut(nil)
+        } else { show() }
+    }
+
+    private func setupStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "square.grid.3x3.fill", accessibilityDescription: "Apsio")
+        item.button?.toolTip = "Apsio"
+        item.button?.target = self
+        item.button?.action = #selector(menuClick)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        statusItem = item
+    }
+
+    private func setupMenus() {
+        let bar = NSMenu()
+        func menu(_ title: String) -> NSMenu {
+            let item = NSMenuItem()
+            let dropdown = NSMenu(title: title)
+            item.submenu = dropdown
+            bar.addItem(item)
+            return dropdown
+        }
+        func command(_ menu: NSMenu, _ title: String, _ key: String, _ action: Selector) {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
+        let app = menu("Apsio")
+        command(app, session.t(.settingsMenu), ",", #selector(settings))
+        command(app, session.t(.openShortcut, session.shortcutName), "", #selector(toggleShortcut))
+        app.addItem(.separator())
+        app.addItem(withTitle: session.t(.hide), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: session.t(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let apps = menu(session.t(.apps))
+        command(apps, session.t(.newFolder), "n", #selector(add))
+        command(apps, session.t(.find), "f", #selector(focusSearch))
+        command(apps, session.t(.rescan), "r", #selector(rescan))
+        apps.addItem(.separator())
+        command(apps, session.t(.home), "1", #selector(home))
+        command(apps, session.t(.all), "2", #selector(allApps))
+        command(apps, session.t(.rare), "3", #selector(rare))
+        command(apps, session.t(.recent), "4", #selector(recent))
+
+        let edit = menu(session.t(.edit))
+        command(edit, session.t(.undoLayout), "z", #selector(undoGrid))
+        command(edit, session.t(.redoLayout), "Z", #selector(redoGrid))
+        edit.addItem(.separator())
+        edit.addItem(withTitle: session.t(.undo), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: session.t(.redo), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: session.t(.cut), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: session.t(.copy), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: session.t(.paste), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: session.t(.selectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let windows = menu(session.t(.window))
+        command(windows, session.t(.showWindow), "0", #selector(show))
+        windows.addItem(withTitle: session.t(.minimize), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: session.t(.close), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.mainMenu = bar
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(show) { return NSApp.modalWindow == nil }
+        if item.action == #selector(settings) || item.action == #selector(statusSettings) { return session.editing == nil && NSApp.modalWindow == nil }
+        if item.action == #selector(toggleShortcut) { item.state = session.shortcutEnabled ? .on : .off }
+        if item.action == #selector(add) && session.readOnly { return false }
+        if item.action == #selector(undoGrid) { return !session.modal && session.canUndo && !(window.firstResponder is NSTextView) }
+        if item.action == #selector(redoGrid) { return !session.modal && session.canRedo && !(window.firstResponder is NSTextView) }
+        return !session.modal && NSApp.modalWindow == nil
+    }
+}

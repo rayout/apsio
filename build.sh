@@ -1,0 +1,67 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p .build
+platform=apple-macosx14.0
+swift=(xcrun swiftc -swift-version 5 -parse-as-library)
+compiler=("${swift[@]}" -target "$(uname -m)-$platform")
+icon=.build/ProjectResume.icns
+if [[ ! -s "$icon" || Tools/Icon.swift -nt "$icon" || Sources/App/Orbit.swift -nt "$icon" ]]; then
+    "${compiler[@]}" Sources/Core/{Layout,Catalog,Preferences}.swift Sources/App/Orbit.swift Tools/Icon.swift -o .build/MakeIcon
+    .build/MakeIcon .build/ProjectResume.iconset
+    iconutil --convert icns --output "$icon" .build/ProjectResume.iconset
+fi
+app="Apsio.app"
+sources=(Sources/Core/*.swift Sources/App/*.swift)
+id="local.projectresume.launcher"
+if [[ "${1:-}" == "--window-tests" ]]; then
+    app=".build/WindowTests.app"
+    id="$id.windowtests"
+    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift)
+elif [[ "${1:-}" == "--universal" ]]; then
+    mkdir -p .build/distribution
+    stage="$(mktemp -d .build/distribution/package.XXXXXX)"
+    app="$stage/Apsio.app"
+elif [[ $# -ne 0 ]]; then
+    echo "Usage: ./build.sh [--window-tests | --universal]" >&2
+    exit 2
+fi
+if [[ -e "$app" && "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != "$id" ]]; then
+    echo "Путь занят другим приложением — $app" >&2
+    exit 1
+fi
+if [[ "${1:-}" == "--universal" ]]; then
+    for arch in arm64 x86_64; do
+        "${swift[@]}" -target "$arch-$platform" -O -whole-module-optimization "${sources[@]}" -o "$stage/$arch"
+    done
+    binary="$stage/launcher"
+    xcrun lipo -create "$stage/arm64" "$stage/x86_64" -output "$binary"
+    xcrun lipo "$binary" -verify_arch arm64
+    xcrun lipo "$binary" -verify_arch x86_64
+else
+    binary=".build/$id"
+    "${compiler[@]}" -O -whole-module-optimization "${sources[@]}" -o "$binary"
+fi
+contents="$app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+cp Resources/Info.plist "$contents/Info.plist"
+if [[ "$app" == ".build/WindowTests.app" ]]; then
+    plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
+fi
+for locale in Resources/*.lproj; do
+    plutil -lint "$locale/Localizable.strings"
+    cp -R "$locale" "$contents/Resources/"
+done
+cp "$icon" "$contents/Resources/ProjectResume.icns"
+mv -f "$binary" "$contents/MacOS/Apsio"
+plutil -lint "$contents/Info.plist"
+codesign --force --sign - --timestamp=none "$app"
+codesign --verify --strict "$app"
+echo "$PWD/$app"
+if [[ "${1:-}" == "--universal" ]]; then
+    version="$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")"
+    archive=".build/distribution/Apsio-$version-universal.zip"
+    ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$stage/archive.zip"
+    mv -f "$stage/archive.zip" "$archive"
+    shasum -a 256 "$archive"
+fi
