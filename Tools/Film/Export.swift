@@ -6,12 +6,14 @@ enum FilmError: Error { case writer, buffer, context, track, export }
 @main
 struct Export {
     static func main() async throws {
-        if CommandLine.arguments.contains("--video") {
+        if CommandLine.arguments.contains("--proof") {
+            Sequence().proof()
+        } else if CommandLine.arguments.contains("--video") {
             try render(Sequence(), to: file(prefix + "video.mov"))
         } else if CommandLine.arguments.contains("--sound") {
-            try Score().write(to: file("Film-sound.caf"))
+            try Score().write(to: file("Tour-sound.caf"))
         } else {
-            try await combine(video: file(prefix + "video.mov"), audio: file("Film-sound.caf"), to: file(prefix + "master.mp4"))
+            try await combine(video: file(prefix + "video.mov"), audio: file("Tour-sound.caf"), to: file(prefix + "master.mp4"))
         }
     }
 
@@ -25,7 +27,7 @@ struct Export {
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
             ],
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: 3_600_000, AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoAverageBitRateKey: 3_850_000, AVVideoExpectedSourceFrameRateKey: fps,
                 AVVideoMaxKeyFrameIntervalKey: fps, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ]
         ])

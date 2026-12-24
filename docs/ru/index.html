@@ -5,22 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101012">
   <title>Apsio — лаунчер приложений для Mac</title>
-  <meta name="description" content="Лаунчер для macOS с настраиваемой сеткой приложений, вложенными папками и клавиатурными сочетаниями.">
+  <meta name="description" content="Apsio — лаунчер для Mac с группами, виджетами и поиском по приложениям и сайтам. Расставьте значки сами или включите сортировку по частоте запусков.">
   <link rel="canonical" href="https://rayout.github.io/apsio/ru/">
   <link rel="alternate" hreflang="en" href="https://rayout.github.io/apsio/">
   <link rel="alternate" hreflang="ru" href="https://rayout.github.io/apsio/ru/">
   <link rel="alternate" hreflang="x-default" href="https://rayout.github.io/apsio/">
   <link rel="icon" href="../assets/apsio.png" type="image/png">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Apsio — всё на своём месте.">
-  <meta property="og:description" content="Лаунчер для macOS с настраиваемой сеткой приложений, вложенными папками и клавиатурными сочетаниями.">
-  <meta property="og:image" content="https://rayout.github.io/apsio/ru/assets/grid.jpg">
-  <meta property="og:image:alt" content="Сетка приложений Apsio и папка «Студия»">
+  <meta property="og:title" content="Apsio — Всё своё под рукой.">
+  <meta property="og:description" content="Apsio — лаунчер для Mac с группами, виджетами и поиском по приложениям и сайтам. Расставьте значки сами или включите сортировку по частоте запусков.">
+  <meta property="og:image" content="https://rayout.github.io/apsio/ru/assets/studio.jpg">
+  <meta property="og:image:alt" content="На Главной видны часы, неделя, заметка «Выбрать обложку» и группа «Студия» с приложениями и сайтом Unsplash.">
   <meta property="og:url" content="https://rayout.github.io/apsio/ru/">
   <meta name="twitter:card" content="summary_large_image">
   <script src="../language.js"></script>
-  <link rel="stylesheet" href="../styles.css">
-  <script defer src="../site.js"></script>
+  <link rel="stylesheet" href="../styles.css?v=061-home">
+  <script defer src="../site.js?v=061-home"></script>
 </head>
 <body id="top">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -29,11 +29,11 @@
   <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
   <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
-  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 2h20"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
   <symbol id="widgets" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="15" y="3" width="6" height="7" rx="2"/><rect x="15" y="14" width="6" height="7" rx="2"/></symbol>
-  <symbol id="appearance" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="m3 21 5-1 13-13a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16l-1 5Zm11-15 4 4M4 16l4 4"/></symbol>
+  <symbol id="frequency" viewBox="0 0 24 24"><path d="M5 20V9m7 11V4m7 16v-7" stroke-width="3.5"/></symbol>
 </svg>
 <a class="skip" href="#main">К содержимому</a>
 <header class="wrap">
@@ -52,16 +52,16 @@
   <section class="hero wrap" aria-labelledby="headline">
     <div class="intro">
       <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Лаунчер для Mac</p>
-      <h1 id="headline">Всё на<br><em>своём месте.</em></h1>
-      <p class="lead">Соберите приложения и сайты в группы, добавьте часы или заметку. Открывайте и скрывайте сетку одной клавишей.</p>
+      <h1 id="headline">Всё своё<br><em>под рукой.</em></h1>
+      <p class="lead">Соберите приложения, сайты и виджеты в одном окне. Открывайте и скрывайте его одной клавишей.</p>
       <div class="actions">
         <a class="cta" href="#get"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Скачать Apsio</a>
-        <a class="watch" id="watch" href="assets/apsio-film.mp4" aria-haspopup="dialog" aria-label="Как работает Apsio, 32 секунды">
+        <a class="watch" id="watch" href="assets/apsio-film.mp4?v=061-home" aria-haspopup="dialog" aria-label="Как работает Apsio, 40 секунд">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
             <circle cx="13" cy="13" r="11.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
             <path d="M10.5 8.3 18 13l-7.5 4.7z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/>
           </svg>
-          Смотреть <span>0:32</span>
+          Смотреть <span>0:40</span>
         </a>
       </div>
       <p class="version">v0.6.1 <span>·</span> macOS 14+</p>
@@ -71,19 +71,19 @@
         <div class="ring"></div><div class="ring"></div><div class="ring"></div>
         <svg class="icon" aria-hidden="true"><use href="#star"/></svg><svg class="icon" aria-hidden="true"><use href="#star"/></svg><svg class="icon" aria-hidden="true"><use href="#star"/></svg>
       </div>
-      <a id="zoom" class="window" href="assets/grid.jpg" aria-label="Увеличить снимок" aria-haspopup="dialog">
-        <img id="shot" width="1560" height="1091" fetchpriority="high" src="assets/grid.jpg" alt="Окно Apsio со страницей «На каждый день» и папкой «Студия».">
+      <a id="zoom" class="window" href="assets/studio.jpg" aria-label="Увеличить снимок" aria-haspopup="dialog">
+        <img id="shot" width="1824" height="1276" fetchpriority="high" src="assets/studio.jpg" alt="На Главной видны часы, неделя, заметка «Выбрать обложку» и группа «Студия» с приложениями и сайтом Unsplash.">
         <span><svg class="icon" aria-hidden="true"><use href="#expand"/></svg></span>
       </a>
       <figcaption>
         <div class="views" role="group" aria-label="Снимки экрана">
-          <a href="assets/grid.jpg" data-alt="Окно Apsio со страницей «На каждый день» и папкой «Студия»." data-caption="Перетаскивайте значки и оставляйте свободные места между группами." aria-current="true"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg>Сетка</a>
-          <a href="assets/home.jpg" data-alt="На Главной видны часы, неделя, заметка и группа «Студия» с приложениями и сайтом." data-caption="Добавьте часы, неделю или заметку над сеткой приложений."><svg class="icon" aria-hidden="true"><use href="#widgets"/></svg>Виджеты</a>
+          <a href="assets/studio.jpg" data-alt="На Главной видны часы, неделя, заметка «Выбрать обложку» и группа «Студия» с приложениями и сайтом Unsplash." data-caption="Соберите «Фото» и Unsplash в одной группе." aria-current="true"><svg class="icon" aria-hidden="true"><use href="#widgets"/></svg>Студия</a>
+          <a href="assets/writing.jpg" data-alt="Светлая тема, компактная панель, заметка о первой главе и группа «Рукопись» со словарём и Википедией." data-caption="Оставьте над текстовыми редакторами одну заметку на день."><svg class="icon" aria-hidden="true"><use href="#pen"/></svg>Тексты</a>
+          <a href="assets/frequent.jpg" data-alt="Первыми на Главной идут Заметки, Safari и Почта. Под значками видно число запусков через Apsio за неделю." data-caption="Сортируйте по числу запусков через Apsio за 7, 14 или 30 дней."><svg class="icon" aria-hidden="true"><use href="#frequency"/></svg>Частые</a>
+          <a href="assets/sites.jpg" data-alt="В результатах поиска сайт Unsplash выделен рядом с приложениями." data-caption="Найдите сайт и нажмите ⌘ Return, чтобы увидеть его в группе."><svg class="icon" aria-hidden="true"><use href="#search"/></svg>Поиск</a>
           <a href="assets/folder.jpg" data-alt="Редактор папки «Студия» с набором из 16 значков с лаймовым акцентом." data-caption="Выберите значок под цвет акцента или добавьте свою картинку."><svg class="icon" aria-hidden="true"><use href="#folder"/></svg>Папки</a>
-          <a href="assets/search.jpg" data-alt="Поиск по слову «photo» нашёл Photo Booth в папке «Студия»." data-caption="Поиск находит приложения на всех страницах, в том числе в разделе «Редко»."><svg class="icon" aria-hidden="true"><use href="#search"/></svg>Поиск</a>
-          <a href="assets/appearance.jpg" data-alt="Светлая тема и лаймовый акцент в настройках оформления." data-caption="Настройте тему, цвет акцента и прозрачность фона."><svg class="icon" aria-hidden="true"><use href="#appearance"/></svg>Настройки</a>
         </div>
-        <p id="caption" aria-live="polite">Перетаскивайте значки и оставляйте свободные места между группами.</p>
+        <p id="caption" aria-live="polite">Соберите «Фото» и Unsplash в одной группе.</p>
       </figcaption>
     </figure>
   </section>
@@ -164,13 +164,20 @@
 </footer>
 <dialog id="cinema" aria-label="Как работает Apsio">
   <form method="dialog"><button aria-label="Закрыть видео"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
-  <video id="film" controls playsinline preload="none" width="1920" height="1080" aria-label="Apsio за 32 секунды" aria-describedby="description"></video>
-  <p id="description" hidden>Ролик с музыкой, без речи. Четыре приложения выделяют с зажатой клавишей ⌘ и объединяют в папку «Студия» с помощью ⌘ N. По слову «photo» находят Photo Booth и нажимают ⌘ Return, чтобы показать его в папке. В светлой теме значки остаются на своих местах.</p>
-  <p id="playback-error" role="status" hidden>Видео не открывается? <a href="assets/apsio-film.mp4" download>Скачать MP4</a></p>
+  <video id="film" controls playsinline preload="none" width="1920" height="1080" aria-label="Apsio за 40 секунд" aria-describedby="description"></video>
+  <div class="chapters" role="group" aria-label="Главы ролика">
+    <button type="button" data-at="4.7" aria-controls="film">Виджеты</button>
+    <button type="button" data-at="9.9" aria-controls="film">Группы</button>
+    <button type="button" data-at="14.8" aria-controls="film">Сайты</button>
+    <button type="button" data-at="19.9" aria-controls="film">Поиск</button>
+    <button type="button" data-at="25.2" data-until="32" aria-controls="film">Порядок</button>
+  </div>
+  <p id="description" hidden>Ролик с музыкой, без речи. На Главной в заметку вписывают «Выбрать обложку». «Просмотр» перетаскивают в группу «Студия» и добавляют туда же ссылку на Unsplash. Сайт находят через поиск и нажимают ⌘ Return, чтобы показать его в группе. В настройках выбирают сортировку по запускам за семь дней. Заметки выходят на первое место с 12 запусками в тестовой раскладке. При смене темы порядок сохраняется.</p>
+  <p id="playback-error" role="status" hidden>Видео не открывается? <a href="assets/apsio-film.mp4?v=061-home" download>Скачать MP4</a></p>
 </dialog>
 <dialog id="viewer" aria-label="Просмотр снимка">
   <form method="dialog"><button aria-label="Закрыть снимок"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
-  <img id="full" width="1560" height="1091" alt="">
+  <img id="full" width="1824" height="1276" alt="">
 </dialog>
 </body>
 </html>

@@ -5,9 +5,9 @@ import ImageIO
 let width = 1920
 let height = 1080
 let fps = 60
-let seconds = 32
+let seconds = 40
 let isRussian = CommandLine.arguments.contains("--ru")
-let prefix = isRussian ? "Film-ru-" : "Film-"
+let prefix = isRussian ? "Tour-ru-" : "Tour-en-"
 let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 let bitmap = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
 let white = 0xFAF8EF
@@ -126,6 +126,7 @@ extension CGContext {
                            endCenter: mid, endRadius: r, options: [])
     }
     func star(_ x: Double, _ y: Double, _ r: Double, _ hex: Int, _ angle: Double = 0) {
+        guard r > 0 else { return }
         layer {
             translateBy(x: x, y: y)
             rotate(by: angle)

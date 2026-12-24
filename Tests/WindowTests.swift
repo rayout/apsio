@@ -127,11 +127,178 @@ enum WindowTests {
         try png.write(to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("\(name).png"))
     }
 
+    // Capture the real launcher in an isolated session. None of the shortcuts below open
+    // external apps or make web requests. These frames feed the film and website gallery.
+    private static func homeFilm(_ session: Session, _ window: LauncherWindow, russian: Bool) async throws {
+        let prefix = russian ? "Tour-ru-" : "Tour-en-"
+        func frame(_ name: String, ms: Int = 190) async throws {
+            try await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
+            try snapshot(window, prefix + name)
+        }
+        func app(_ name: String) throws -> Installed {
+            guard let match = catalog.first(where: { $0.englishName == name }) else { throw Issue("Missing \(name)") }
+            return match
+        }
+        session.preferences.motion.speed = .off
+        session.preferences.theme = .dark
+        session.preferences.desktop.columns = 8
+        session.preferences.desktop.rows = 4
+        session.preferences.iconSize = 76
+        session.hide = {}
+        session.openWebsite = { _ in false }
+        let row = try ["Safari", "Messages", "Preview", "Mail", "Calendar", "Notes", "Maps", "App Store",
+                       "Reminders", "Freeform", "Music", "Photos", "QuickTime Player", "Calculator",
+                       "Terminal", "System Settings"].map(app)
+        for item in row.reversed() { session.move(item.id, into: Layout.home, at: .first) }
+        session.begin(.namePage(0))
+        session.draft = russian ? "На каждый день" : "Everyday"
+        session.submit()
+        session.go(Layout.home)
+        let manual = session.grid
+        try await frame("grid")
+        for widget in [BoardWidget.clock, .week, .note] { session.toggleWidget(widget) }
+        session.editBoard(.group)
+        session.boardDraft?.name = russian ? "Студия" : "Studio"
+        session.saveBoardEditor()
+        guard let group = session.homePage?.groups.first?.id else { throw Issue("Missing demo group") }
+        for name in ["Photos", "Freeform", "Music", "QuickTime Player"] {
+            session.addHomeShortcut(try app(name), group: group)
+        }
+        session.clearSelection()
+        try await frame("start")
+        try await click(753, 190, in: window)
+        let note = russian ? "Выбрать обложку" : "Choose cover art"
+        guard session.boardDraft?.action == .note else { throw Issue("Missing note editor") }
+        try await frame("note0")
+        for i in 1...note.count {
+            session.boardDraft?.name = String(note.prefix(i))
+            try await frame("note\(i)", ms: 56)
+        }
+        session.saveBoardEditor()
+        try await frame("noted")
+        let preview = try app("Preview")
+        try await filmDrag(window, app: preview.id, group: group, prefix: prefix)
+        try check("A group keeps the original app in the grid",
+                  session.homePage?.shortcuts.count == 5 && session.grid == manual && session.homePage?.note == note)
+        session.clearSelection()
+        try await frame("group")
+        session.editBoard(.website, group: group)
+        try await frame("site0")
+        session.boardDraft?.address = "https://unsplash.com/"
+        try await frame("site1")
+        try await click(469, 322, in: window)
+        try await frame("title0")
+        for i in 1...8 {
+            session.boardDraft?.name = String("Unsplash".prefix(i))
+            try await frame("title\(i)", ms: 56)
+        }
+        session.saveBoardEditor()
+        try await frame("added")
+        session.clearSelection()
+        try await frame("home")
+        session.focusRequest += 1
+        await settle()
+        for i in 1...8 {
+            session.query = String("unsplash".prefix(i))
+            try await frame("query\(i)", ms: 108)
+        }
+        guard let result = session.grid.first, session.website(result)?.site.name == "Unsplash" else {
+            throw Issue("Missing website search result")
+        }
+        session.locate(result)
+        try await frame("located")
+        try check("Search locates the website on Home", session.atHome && session.boardCursor != nil)
+        session.go(Layout.home)
+        window.makeFirstResponder(nil)
+
+        // Count only synthetic successful launches using the fixture's in-memory opener.
+        session.preferences.popularityDays = 7
+        for (name, count) in [("Notes", 12), ("Safari", 9), ("Mail", 6), ("Calendar", 4), ("Messages", 2)] {
+            let item = try app(name)
+            for _ in 0..<count { session.activate(item.id) }
+        }
+        try check("Sample launch counts stay inside the fixture",
+                  requests.count == 33 && session.launchCount(row[5].id) == 12 && session.grid.first == row[5].id)
+        session.preferences.popularityDays = 0
+        session.pane = .gridOptions
+        session.toggleSettings()
+        try await frame("manual")
+        session.preferences.popularityDays = 7
+        try await frame("order")
+        session.toggleSettings()
+        try await frame("frequent")
+        session.preferences.theme = .light
+        try await frame("morning", ms: 340)
+        session.preferences.theme = .dark
+        session.preferences.hideHomeExtras = true
+        try await frame("ranked")
+        session.preferences.popularityDays = 0
+        session.preferences.hideHomeExtras = false
+        session.preferences.theme = .light
+        try await frame("light", ms: 320)
+        try check("Manual positions and widgets survived the example", session.grid == manual &&
+                  session.homePage?.shortcuts.count == 6 && session.homePage?.widgets.count == 3)
+        session.preferences.compactHeader = true
+        session.toggleWidget(.clock)
+        session.toggleWidget(.week)
+        session.editBoard(.note)
+        session.boardDraft?.name = russian ? "Допиши финал первой главы" : "Finish the last scene of chapter one"
+        session.saveBoardEditor()
+        session.editBoard(.group, target: group)
+        session.boardDraft?.name = russian ? "Рукопись" : "Manuscript"
+        session.saveBoardEditor()
+        for item in session.homePage?.shortcuts ?? [] { session.removeShortcut(item.id) }
+        for name in ["TextEdit", "Dictionary", "Books", "Freeform"] {
+            session.addHomeShortcut(try app(name), group: group)
+        }
+        session.editBoard(.website, group: group)
+        session.boardDraft?.address = "https://wikipedia.org/"
+        session.boardDraft?.name = russian ? "Википедия" : "Wikipedia"
+        session.saveBoardEditor()
+        session.clearSelection()
+        try await frame("writing")
+    }
+
+    // Sample one drag at 60 fps in launcher coordinates. The renderer follows the same
+    // recorded path, including the native target highlight and drag preview.
+    private static func filmDrag(_ window: LauncherWindow, app: String, group: UUID, prefix: String) async throws {
+        guard let rect = window.pointer.frames[.center(app)], let target = window.pointer.frames[.homeGroup(group)],
+              let view = window.contentView else { throw Issue("Missing drag targets") }
+        var path = ""
+        func send(_ type: NSEvent.EventType, _ p: CGPoint) throws {
+            let location = CGPoint(x: p.x, y: view.bounds.height - p.y)
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw Issue("Missing drag event") }
+            window.sendEvent(event)
+        }
+        let start = CGPoint(x: rect.midX + 4, y: rect.midY - 5)
+        let end = CGPoint(x: target.midX + 43, y: target.midY + 9)
+        try send(.leftMouseDown, start)
+        for i in 0...48 {
+            let t = Double(i) / 48
+            let v = t * t * (3 - 2 * t)
+            let p = CGPoint(x: start.x + (end.x - start.x) * v - 21 * sin(.pi * v),
+                            y: start.y + (end.y - start.y) * v - 29 * sin(.pi * v))
+            try send(.leftMouseDragged, p)
+            try await Task.sleep(nanoseconds: 28_000_000)
+            try snapshot(window, prefix + "drag\(i)")
+            path += "\(p.x * 2) \(p.y * 2)\n"
+        }
+        try send(.leftMouseUp, end)
+        let file = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(prefix + "drag.txt")
+        try path.write(to: file, atomically: true, encoding: .utf8)
+    }
+
     // Render only system apps from an isolated layout for the public site.
-    private static func siteScreens(_ session: Session, _ window: NSWindow) async throws {
+    private static func siteScreens(_ session: Session, _ window: LauncherWindow) async throws {
         let russian = arguments.contains("--film") && arguments.contains("--ru")
         session.preferences.language = russian ? .ru : .en
         session.preferences.desktop.accent = .lime
+        if arguments.contains("--film") {
+            try await homeFilm(session, window, russian: russian)
+            return
+        }
         session.preferences.desktop.columns = 6
         session.preferences.desktop.rows = 3
         session.preferences.iconSize = 80
@@ -141,61 +308,6 @@ enum WindowTests {
         let main = apps(["Safari", "Messages", "Mail", "Calendar", "Notes", "Photos", "Music", "Maps",
                          "Reminders", "Freeform", "Calculator", "App Store", "Terminal", "System Settings",
                          "Finder", "Home", "Contacts", "FaceTime"])
-        if arguments.contains("--film") {
-            func frame(_ name: String) async throws {
-                await settle()
-                try snapshot(window, (russian ? "Film-ru-" : "Film-") + name)
-            }
-            let creative = apps(["Preview", "QuickTime Player", "Photo Booth", "Screenshot"])
-            guard creative.count == 4, main.count >= 17 else { throw Issue("Missing demo apps") }
-            for id in (Array(main.prefix(7)) + creative + Array(main.dropFirst(7))).reversed() {
-                session.move(id, into: Layout.home, at: .first)
-            }
-            session.begin(.namePage(0))
-            session.draft = russian ? "На каждый день" : "Everyday"
-            session.submit()
-            try await frame("start")
-            for (index, id) in creative.enumerated() {
-                session.mark(id)
-                try await frame("mark\(index)")
-            }
-            session.createFolder()
-            try await frame("new")
-            for n in 1...6 {
-                session.draft = String((russian ? "Студия" : "Studio").prefix(n))
-                try await frame("type\(n)")
-            }
-            session.selectIcon(.preset(.artDesign))
-            try await frame("ready")
-            session.submit()
-            guard let studio = session.selection, session.children(studio) == creative else {
-                throw Issue("Incorrect demo folder")
-            }
-            try await frame("created")
-            session.go(Layout.home)
-            try await frame("home")
-            session.begin(.rename(studio))
-            try await frame("folder")
-            session.cancel()
-            for n in 1...5 {
-                session.query = String("photo".prefix(n))
-                if n == 5, session.selection != creative[2],
-                   let index = session.grid.firstIndex(of: creative[2]) {
-                    session.navigate(index)
-                }
-                try await frame("query\(n)")
-            }
-            guard session.selection == creative[2] else { throw Issue("Unexpected search result") }
-            session.locate(creative[2])
-            try await frame("found")
-            session.go(Layout.home)
-            session.preferences.theme = .light
-            try await frame("light")
-            session.pane = .design
-            session.toggleSettings()
-            try await frame("appearance")
-            return
-        }
         let tools = apps(["Screenshot", "Digital Color Meter", "Grapher", "Preview", "Photo Booth", "QuickTime Player"])
         session.begin(.create(parent: Layout.home, items: tools))
         session.selectIcon(.preset(.artDesign))

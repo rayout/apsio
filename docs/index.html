@@ -5,22 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101012">
   <title>Apsio — A customizable app launcher for Mac</title>
-  <meta name="description" content="A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.">
+  <meta name="description" content="A native Mac launcher for apps, websites, and widgets. Make your own groups, search across pages, or sort apps by how often you launch them.">
   <link rel="canonical" href="https://rayout.github.io/apsio/">
   <link rel="alternate" hreflang="en" href="https://rayout.github.io/apsio/">
   <link rel="alternate" hreflang="ru" href="https://rayout.github.io/apsio/ru/">
   <link rel="alternate" hreflang="x-default" href="https://rayout.github.io/apsio/">
   <link rel="icon" href="assets/apsio.png" type="image/png">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Apsio — Your apps. Your layout.">
-  <meta property="og:description" content="A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.">
-  <meta property="og:image" content="https://rayout.github.io/apsio/assets/grid.jpg">
-  <meta property="og:image:alt" content="Apsio for Mac showing an app grid with a custom folder">
+  <meta property="og:title" content="Apsio — One key. Your space.">
+  <meta property="og:description" content="A native Mac launcher for apps, websites, and widgets. Make your own groups, search across pages, or sort apps by how often you launch them.">
+  <meta property="og:image" content="https://rayout.github.io/apsio/assets/studio.jpg">
+  <meta property="og:image:alt" content="A clock, calendar and cover art note above a Studio group with creative apps and Unsplash.">
   <meta property="og:url" content="https://rayout.github.io/apsio/">
   <meta name="twitter:card" content="summary_large_image">
   <script src="language.js"></script>
-  <link rel="stylesheet" href="styles.css">
-  <script defer src="site.js"></script>
+  <link rel="stylesheet" href="styles.css?v=061-home">
+  <script defer src="site.js?v=061-home"></script>
 </head>
 <body id="top">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -29,11 +29,11 @@
   <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
   <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
-  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 2h20"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
   <symbol id="widgets" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="15" y="3" width="6" height="7" rx="2"/><rect x="15" y="14" width="6" height="7" rx="2"/></symbol>
-  <symbol id="appearance" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="m3 21 5-1 13-13a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16l-1 5Zm11-15 4 4M4 16l4 4"/></symbol>
+  <symbol id="frequency" viewBox="0 0 24 24"><path d="M5 20V9m7 11V4m7 16v-7" stroke-width="3.5"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 <header class="wrap">
@@ -52,16 +52,16 @@
   <section class="hero wrap" aria-labelledby="headline">
     <div class="intro">
       <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> App launcher for Mac</p>
-      <h1 id="headline">Your apps.<br><em>Your layout.</em></h1>
-      <p class="lead">Group apps and websites, add a clock or a note, and keep your favorite icons in place. Show or hide the grid with one key.</p>
+      <h1 id="headline">One key.<br><em>Your space.</em></h1>
+      <p class="lead">Keep apps, websites, and widgets on one screen. Press your shortcut to show it, then press again to hide it.</p>
       <div class="actions">
         <a class="cta" href="#get"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Get Apsio</a>
-        <a class="watch" id="watch" href="assets/apsio-film.mp4" aria-haspopup="dialog" aria-label="Watch the Apsio demo, 32 seconds">
+        <a class="watch" id="watch" href="assets/apsio-film.mp4?v=061-home" aria-haspopup="dialog" aria-label="Watch the Apsio demo, 40 seconds">
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
             <circle cx="13" cy="13" r="11.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
             <path d="M10.5 8.3 18 13l-7.5 4.7z" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/>
           </svg>
-          Watch demo <span>0:32</span>
+          Watch demo <span>0:40</span>
         </a>
       </div>
       <p class="version">v0.6.1 <span>·</span> macOS 14+</p>
@@ -71,19 +71,19 @@
         <div class="ring"></div><div class="ring"></div><div class="ring"></div>
         <svg class="icon" aria-hidden="true"><use href="#star"/></svg><svg class="icon" aria-hidden="true"><use href="#star"/></svg><svg class="icon" aria-hidden="true"><use href="#star"/></svg>
       </div>
-      <a id="zoom" class="window" href="assets/grid.jpg" aria-label="Enlarge the selected screenshot" aria-haspopup="dialog">
-        <img id="shot" width="1560" height="1091" fetchpriority="high" src="assets/grid.jpg" alt="The Apsio main window with a custom Everyday page and a Studio folder.">
+      <a id="zoom" class="window" href="assets/studio.jpg" aria-label="Enlarge the selected screenshot" aria-haspopup="dialog">
+        <img id="shot" width="1824" height="1276" fetchpriority="high" src="assets/studio.jpg" alt="A clock, calendar and cover art note above a Studio group with creative apps and Unsplash.">
         <span><svg class="icon" aria-hidden="true"><use href="#expand"/></svg></span>
       </a>
       <figcaption>
         <div class="views" role="group" aria-label="Screenshots">
-          <a href="assets/grid.jpg" data-alt="The Apsio main window with a custom Everyday page and a Studio folder." data-caption="Drag icons into place. Leave empty spaces between groups." aria-current="true"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg>Grid</a>
-          <a href="assets/home.jpg" data-alt="A clock, week, note and a Studio group with apps and a website on Home." data-caption="Add a clock, the week or a note above your apps."><svg class="icon" aria-hidden="true"><use href="#widgets"/></svg>Widgets</a>
+          <a href="assets/studio.jpg" data-alt="A clock, calendar and cover art note above a Studio group with creative apps and Unsplash." data-caption="Keep Photos and Unsplash side by side in one group." aria-current="true"><svg class="icon" aria-hidden="true"><use href="#widgets"/></svg>Studio</a>
+          <a href="assets/writing.jpg" data-alt="A light, compact layout with a chapter reminder, TextEdit, Dictionary and Wikipedia in the Manuscript group." data-caption="Leave yourself a note right above your writing tools."><svg class="icon" aria-hidden="true"><use href="#pen"/></svg>Writing</a>
+          <a href="assets/frequent.jpg" data-alt="Notes, Safari and Mail appear first, with their Apsio launch counts for the past week." data-caption="Sort by launches through Apsio over the past 7, 14 or 30 days."><svg class="icon" aria-hidden="true"><use href="#frequency"/></svg>Frequent</a>
+          <a href="assets/sites.jpg" data-alt="Search results show the selected Unsplash website alongside Mac apps." data-caption="Find a website and press ⌘ Return to reveal it in its group."><svg class="icon" aria-hidden="true"><use href="#search"/></svg>Search</a>
           <a href="assets/folder.jpg" data-alt="The Studio folder editor with 16 two-tone icons and a lime accent." data-caption="Pick an icon that follows your accent or use your own image."><svg class="icon" aria-hidden="true"><use href="#folder"/></svg>Folders</a>
-          <a href="assets/search.jpg" data-alt="A search for photo with Photo Booth selected in the Studio folder." data-caption="Find apps across all pages, including those in Rarely Used."><svg class="icon" aria-hidden="true"><use href="#search"/></svg>Search</a>
-          <a href="assets/appearance.jpg" data-alt="Appearance settings showing the light theme and lime accent." data-caption="Choose a theme, an accent color, and the background opacity."><svg class="icon" aria-hidden="true"><use href="#appearance"/></svg>Settings</a>
         </div>
-        <p id="caption" aria-live="polite">Drag icons into place. Leave empty spaces between groups.</p>
+        <p id="caption" aria-live="polite">Keep Photos and Unsplash side by side in one group.</p>
       </figcaption>
     </figure>
   </section>
@@ -164,13 +164,20 @@
 </footer>
 <dialog id="cinema" aria-label="Apsio demo">
   <form method="dialog"><button aria-label="Close video"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
-  <video id="film" controls playsinline preload="none" width="1920" height="1080" aria-label="Apsio in 32 seconds" aria-describedby="description"></video>
-  <p id="description" hidden>With music and no narration, the demo shows four apps selected with Command-click. Command-N groups them into a new folder called Studio. Typing “photo” finds Photo Booth. Command-Return reveals it inside Studio. Switching from dark to light keeps every icon in place.</p>
-  <p id="playback-error" role="status" hidden>Can’t play here? <a href="assets/apsio-film.mp4" download>Download MP4</a></p>
+  <video id="film" controls playsinline preload="none" width="1920" height="1080" aria-label="Apsio in 40 seconds" aria-describedby="description"></video>
+  <div class="chapters" role="group" aria-label="Video chapters">
+    <button type="button" data-at="4.7" aria-controls="film">Widgets</button>
+    <button type="button" data-at="9.9" aria-controls="film">Groups</button>
+    <button type="button" data-at="14.8" aria-controls="film">Websites</button>
+    <button type="button" data-at="19.9" aria-controls="film">Search</button>
+    <button type="button" data-at="25.2" data-until="32" aria-controls="film">Sorting</button>
+  </div>
+  <p id="description" hidden>Music only. A note on Home reads “Choose cover art”. Preview is dragged into the Studio group, then Unsplash is added as a website. Searching for Unsplash and pressing ⌘ Return reveals it in Studio. Home is sorted by launches over the past seven days. Notes moves to the front with 12 launches in this sample layout. Switching to the light theme keeps the order intact.</p>
+  <p id="playback-error" role="status" hidden>Can’t play here? <a href="assets/apsio-film.mp4?v=061-home" download>Download MP4</a></p>
 </dialog>
 <dialog id="viewer" aria-label="Screenshot viewer">
   <form method="dialog"><button aria-label="Close screenshot"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
-  <img id="full" width="1560" height="1091" alt="">
+  <img id="full" width="1824" height="1276" alt="">
 </dialog>
 </body>
 </html>

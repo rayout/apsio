@@ -10,6 +10,13 @@ function plainClick(event) {
 }
 
 function selectView(link) {
+  if (link.hasAttribute('aria-current')) return;
+  shot.onload = () => {
+    if (shot.animate && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      shot.animate([{ opacity: .6, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 250, easing: 'ease-out' });
+    }
+  };
   for (const item of views) item.removeAttribute('aria-current');
   link.setAttribute('aria-current', 'true');
   shot.src = zoom.href = link.href;
@@ -49,6 +56,36 @@ const cinema = document.querySelector('#cinema');
 const film = document.querySelector('#film');
 const playbackError = document.querySelector('#playback-error');
 
+const chapters = [...cinema.querySelectorAll('[data-at]')];
+
+function playFilm() {
+  film.play().catch(error => {
+    if (cinema.open && error.name !== 'AbortError') playbackError.hidden = false;
+  });
+}
+
+// Keep the chapter indicator in sync with native scrubbing and replay.
+function updateChapter() {
+  const time = film.currentTime;
+  const active = chapters.find((chapter, i) => {
+    const end = chapters[i + 1]?.dataset.at ?? chapter.dataset.until;
+    return time >= Number(chapter.dataset.at) && time < Number(end);
+  });
+  const previous = cinema.querySelector('[aria-current]');
+  if (previous === active) return;
+  previous?.removeAttribute('aria-current');
+  active?.setAttribute('aria-current', 'time');
+}
+
+for (const chapter of chapters) {
+  chapter.addEventListener('click', () => {
+    film.currentTime = Number(chapter.dataset.at);
+    playFilm();
+  });
+}
+film.addEventListener('timeupdate', updateChapter);
+film.addEventListener('seeked', updateChapter);
+
 watch.addEventListener('click', event => {
   if (!plainClick(event) || !cinema.showModal || !film.canPlayType('video/mp4')) return;
   event.preventDefault();
@@ -56,9 +93,7 @@ watch.addEventListener('click', event => {
   cinema.showModal();
   // Keep the entire movie off the initial page load, even on a fast connection.
   if (!film.hasAttribute('src')) film.src = watch.href;
-  film.play().catch(error => {
-    if (cinema.open && error.name !== 'AbortError') playbackError.hidden = false;
-  });
+  playFilm();
 });
 
 film.addEventListener('error', () => {
@@ -71,5 +106,6 @@ cinema.addEventListener('close', () => {
   film.pause();
   film.removeAttribute('src');
   film.load();
+  updateChapter();
   watch.focus({ preventScroll: true });
 });

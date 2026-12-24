@@ -1,35 +1,7 @@
 import AppKit
 
-// The opening satellites are the same six built-in apps as the corners of the first grid.
-struct Satellite {
-    let image: CGImage
-    let x, y, size, angle, targetX, targetY: Double
-    init(_ name: String, _ x: Double, _ y: Double, _ size: Double, _ angle: Double, _ col: Int, _ row: Int) {
-        let path = name == "Safari" ? "/Applications/Safari.app" : "/System/Applications/\(name).app"
-        let bundle = Bundle(path: path)!
-        let iconName = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as! String
-        let icon = NSImage(contentsOf: bundle.url(forResource: iconName, withExtension: "icns")!)!
-        var rect = square(256, 256, 512)
-        icon.size = rect.size
-        image = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil)!
-        self.x = x
-        self.y = y
-        self.size = size
-        self.angle = angle
-        targetX = 206 + Double(col) * 282.4
-        targetY = 382 + Double(row) * 300
-    }
-}
-
+// The same warm horizon, orbital paths and lime accent frame the website and both cuts.
 struct Stage {
-    let satellites = [
-        Satellite("Safari", 395, 230, 268, -0.21, 0, 0),
-        Satellite("Photos", 1490, 182, 212, 0.18, 5, 0),
-        Satellite("Music", 170, 606, 186, -0.08, 0, 1),
-        Satellite("Maps", 1732, 495, 286, 0.21, 5, 1),
-        Satellite("Reminders", 459, 870, 222, 0.13, 0, 2),
-        Satellite("System Settings", 1488, 866, 204, -0.17, 5, 2)
-    ]
     let backdrop: CGImage
     let logo = load("ProjectResume.iconset/icon_512x512@2x.png")
 
@@ -37,10 +9,10 @@ struct Stage {
         let c = canvas()
         c.setFillColor(ink(0x0F1014))
         c.fill(bounds)
-        c.shine(1540, 45, 870, 0x9EBC3C, 0.23)
-        c.shine(1890, 950, 930, 0x6747A7, 0.18)
-        c.shine(125, 730, 805, 0xDB733D, 0.21)
-        c.shine(390, -155, 625, 0x7967B9, 0.2)
+        c.shine(1540, 45, 870, 0xA7D244, 0.24)
+        c.shine(1890, 950, 930, 0x5E4FA7, 0.19)
+        c.shine(125, 730, 805, 0xCB7238, 0.17)
+        c.shine(390, -155, 625, 0x7967B9, 0.14)
         // Static dither keeps the gradients smooth without flickering during compression.
         var seed: UInt64 = 12631
         let pixels = c.data!.assumingMemoryBound(to: UInt8.self)
@@ -53,7 +25,7 @@ struct Stage {
     }
 
     func sky(_ c: CGContext, _ seconds: Double) {
-        let t = seconds * 0.54
+        let t = seconds * 0.43
         c.photo(backdrop, bounds)
         for i in 1...96 {
             let k = Double(i)
@@ -72,7 +44,7 @@ struct Stage {
                 let rx = 840 + v * 120 + 78 * expand + 17 * sin(t + v)
                 let ry = 406 + v * 94 + 98 * expand
                 c.setLineWidth(1.6)
-                c.setStrokeColor(ink(0xE2EABD, 0.24 - 0.07 * v))
+                c.setStrokeColor(ink(0xE2EABD, 0.22 - 0.065 * v))
                 c.strokeEllipse(in: CGRect(x: -rx, y: -ry, width: 2 * rx, height: 2 * ry))
                 for j in 0..<2 {
                     let phi = 0.31 + v * 1.94 + Double(j) * .pi + t * (0.32 - 0.06 * v)
@@ -85,73 +57,99 @@ struct Stage {
                 }
             }
         }
-        for (x,y,r,k) in [(1317.0,245.0,28.0,0.2), (575,795,18,0.9), (1781,721,13,1.3), (170,362,14,2.1)] {
+        for (x,y,r,k) in [(1317.0,245.0,28.0,0.2), (575,795,18,0.9), (1781,721,13,1.3), (671,192,14,2.1)] {
             c.star(x + 13 * sin(t + k), y - 10 * cos(t + k), r * (0.92 + 0.22 * sin(t * 4 + k)),
                    k < 0.8 ? lime : amber, t * 0.38 + k)
         }
     }
 
-    func intro(_ c: CGContext, _ seconds: Double, _ window: CGRect) {
-        let t = seconds * 0.63
-        let end = glide(t, 1.48, 1.98)
-        c.layer(1 - end) {
-            c.translateBy(x: 960, y: 540 + end * 40)
-            let scale = 1 - end * 0.12 + t * 0.014
-            c.scaleBy(x: scale, y: scale)
-            let a = glide(t, -0.27, 0.44)
-            let b = glide(t, 0.25, 0.86)
-            c.words(isRussian ? "Всё на" : "Your apps.", 0, -32 + 68 * (1 - a), 168, .title, white, tracking: -0.032, alpha: a)
-            c.words(isRussian ? "своём месте." : "Your layout.", -7, 152 + 72 * (1 - b), isRussian ? 151 : 170, .italic, lime, tracking: -0.047, alpha: b)
+    func heading(_ c: CGContext, _ t: Double, _ start: Double, _ end: Double,
+                 _ tag: String, _ first: String, _ second: String, size: Double,
+                 x: Double = 108, y: Double = 505) {
+        let appear = out(t, start, start + 0.64)
+        let accent = out(t, start + 0.19, start + 0.93)
+        let leave = glide(t, end - 0.41, end)
+        let alpha = appear * (1 - leave)
+        c.layer(alpha) {
+            let base = y + 23 * (1 - appear) - leave * 12
+            c.star(x + 13, base - size - 26, 13, lime, t * 0.41)
+            c.words(tag.uppercased(), x + 44, base - size - 17, 26, .label, lime, align: 0, tracking: 0.118)
+            c.words(first, x, base, size, .title, white, align: 0, tracking: -0.042)
+            c.words(second, x - 1, base + 1.075 * size + 22 * (1 - accent), size * 1.06, .italic,
+                    lime, align: 0, tracking: -0.05, alpha: accent)
         }
-        for (index, item) in satellites.enumerated() {
-            let k = Double(index)
-            let angle = -0.12 + 0.125 * t + 0.035 * sin(t + k)
-            let initialX = item.x - 960
-            let initialY = item.y - 540
-            let appear = glide(t, -0.33 + 0.025 * k, 0.48 + 0.035 * k)
-            let p = glide(t, 1.46 + 0.026 * k, 2.36 + 0.027 * k)
-            let radius = 1.22 - 0.22 * appear
-            let nx = 960 + radius * (initialX * cos(angle) - initialY * sin(angle))
-            let ny = 540 + radius * (initialX * sin(angle) + initialY * cos(angle))
-            let x = mix(nx, window.minX + item.targetX * window.width / 1824, p)
-            let y = mix(ny, window.minY + item.targetY * window.width / 1824, p)
-            let side = mix(item.size * (1 + sin(3 * t + k) * 0.03), 160 * window.width / 1824, p)
-            c.layer(1 - ease(t, 2.38 + k * 0.026, 2.53 + k * 0.026)) {
-                c.translateBy(x: x, y: y)
-                c.rotate(by: (item.angle + 0.06 * sin(2 * t + k) + 0.45 * (1 - appear)) * (1 - p))
-                c.setShadow(offset: CGSize(width: 0, height: -19), blur: 25, color: ink(0, 0.4 * (1 - p)))
-                c.photo(item.image, square(0, 0, side))
+    }
+
+    func opening(_ c: CGContext, _ t: Double) {
+        let end = glide(t, 3.60, 4.41)
+        let accent = out(t, 0.54, 1.53)
+        let y = 535 - end * 24
+        c.layer(1 - end) {
+            c.photo(logo, square(141, y - 215, 91))
+            c.words("Apsio", 193, y - 196, 54, .brand, white, align: 0)
+            let one = out(t, 0, 0.84)
+            c.words(isRussian ? "Всё своё" : "One key.", 101, y + 28 * (1 - one),
+                    isRussian ? 126 : 128, .title, white, align: 0, tracking: -0.049, alpha: 0.7 + 0.3 * one)
+            c.words(isRussian ? "под рукой." : "Your space.", 105, y + 137 + 39 * (1 - accent),
+                    isRussian ? 117 : 116, .italic, lime, align: 0, tracking: -0.056, alpha: accent)
+            let show = glide(t, 1.1, 1.81)
+            c.layer(show) {
+                c.star(125, y + 232, 15, lime, t * 0.43)
+                c.words(isRussian ? "Лаунчер для Mac" : "App launcher for Mac", 160, y + 244, 36,
+                        .label, 0xD4D4D1, align: 0, tracking: -0.019)
             }
         }
     }
 
+    func banner(_ c: CGContext, _ t: Double, _ start: Double, _ end: Double,
+                _ first: String, _ last: String, _ size: Double = 88) {
+        let a = out(t, start, start + 0.76)
+        let leave = glide(t, end - 0.44, end)
+        let amount = a * (1 - leave)
+        c.layer(amount) {
+            c.verticalShade(182, 253, 1)
+            let line = (first as NSString).size(withAttributes: [.font: Face.title.font(size), .kern: -0.049 * size]).width
+            let tail = (last as NSString).size(withAttributes: [.font: Face.italic.font(size * 1.04), .kern: -0.048 * size]).width
+            let left = (1920 - line - tail - size * 0.25) / 2
+            let y = 146 + (1 - a) * 28 - leave * 15
+            c.star(left - 54, y - 31, 19, lime, t * 0.4)
+            let len = c.words(first, left, y, size, .title, white, align: 0, tracking: -0.049)
+            c.words(last, left + len + size * 0.25, y, size * 1.04, .italic, lime, align: 0, tracking: -0.048)
+        }
+    }
+
     func finale(_ c: CGContext, _ t: Double) {
-        let arrive = glide(t, 27.3, 28.5)
-        let expand = glide(t, 28.12, 29.37)
-        let x = 960 - expand * 340
-        let side = (383 + 3 * (t - 29)) * arrive
-        let y = 511 + 47 * (1 - arrive)
-        let label = glide(t, 28.84, 29.82)
-        c.layer(expand) {
-            c.clip(to: CGRect(x: x + 165, y: 310, width: 950, height: 450))
-            c.words("Apsio", 821 - 450 * (1 - expand), 532, 213, .brand, white, align: 0, tracking: -0.045)
-            c.words(isRussian ? "Лаунчер для Mac" : "App launcher for Mac", 835, 633 + (1 - label) * 35, 52, .label, white,
-                    align: 0, tracking: -0.02, alpha: label)
+        let enter = ease(t, 34.14, 35.05)
+        let settle = ease(t, 34.78, 35.97)
+        let x = 960 - 316 * settle
+        let lift = 1 - enter
+        let y = 479 + 93 * lift
+        c.layer(enter) {
+            let side = 347 - 188 * lift + 6 * sin((t - 35) * 1.03)
+            c.shine(x, y, 397, 0xF7964D, 0.23)
+            c.layer {
+                c.translateBy(x: x, y: y)
+                c.rotate(by: -lift * 0.35)
+                c.setShadow(offset: CGSize(width: 0, height: -19), blur: 39, color: ink(0, 0.55))
+                c.photo(logo, square(0, 0, side))
+            }
+            c.layer(settle) {
+                c.clip(to: CGRect(x: x + 148, y: 272, width: 774, height: 420))
+                c.words("Apsio", 832 - 429 * (1 - settle), 533, 205, .brand, white, align: 0, tracking: -0.049)
+            }
         }
-        c.layer(arrive) {
-            c.shine(x, y, 352, 0xF7964D, 0.21)
-            c.translateBy(x: x, y: y)
-            c.rotate(by: 0.4 * (arrive - 1))
-            c.setShadow(offset: CGSize(width: 0, height: -20), blur: 35, color: ink(0, 0.56))
-            c.photo(logo, square(0, 0, side))
+        let sign = out(t, 35.83, 36.68)
+        let url = isRussian ? "rayout.github.io/apsio/ru/" : "rayout.github.io/apsio/"
+        c.layer(sign) {
+            let base = 760 + (1 - sign) * 29
+            let length = c.words(url, 960, base, 48, .label, white, tracking: -0.019)
+            let progress = ease(t, 36.04, 37.03)
+            let edge = 960 - length / 2
+            c.setFillColor(ink(lime))
+            c.addPath(shape(CGRect(x: edge, y: base + 25, width: length * progress, height: 4), 2))
+            c.fillPath()
+            let shine = 1 - glide(t, 36.81, 37.41)
+            c.star(edge + progress * length, base + 27, 16 * shine, lime, t * 2.4)
         }
-        let sign = glide(t, 29.35, 30.13)
-        let base = 887 + 32 * (1 - sign)
-        let address = isRussian ? "rayout.github.io/apsio/ru/" : "rayout.github.io/apsio/"
-        let len = c.words(address, 960, base, 50, .label, white, tracking: -0.018, alpha: sign)
-        let dash = glide(t, 29.70, 30.42)
-        c.addPath(shape(CGRect(x: 960 - len * 0.5, y: base + 26, width: dash * len, height: 4), 2))
-        c.setFillColor(ink(lime))
-        c.fillPath()
     }
 }

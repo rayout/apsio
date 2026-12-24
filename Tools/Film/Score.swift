@@ -5,7 +5,7 @@ import AVFoundation
 struct Score {
     enum Failure: Error { case incompatibleTrack }
     func write(to url: URL) throws {
-        let source = try AVAudioFile(forReading: file("Film-music.wav"))
+        let source = try AVAudioFile(forReading: file("Tour-music.wav"))
         let rate = 48_000
         guard source.length == rate * seconds, source.fileFormat.sampleRate == Double(rate),
               source.fileFormat.channelCount == 2,
@@ -17,9 +17,10 @@ struct Score {
         guard let channels = pcm.floatChannelData, pcm.frameLength == source.length else {
             throw Failure.incompatibleTrack
         }
+        // +4.4 dB on the original Sound master gives about -16.4 LUFS. Keep the natural ending.
         for i in 0..<Int(pcm.frameLength) {
             let time = Double(i) / Double(rate)
-            let gain = Float(glide(time, 0, 0.015) * (1 - glide(time, Double(seconds) - 0.24, Double(seconds))))
+            let gain = Float(1.65959 * glide(time, 0, 0.012) * (1 - glide(time, 38.06, 39.60)))
             channels[0][i] *= gain
             channels[1][i] *= gain
         }
