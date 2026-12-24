@@ -36,7 +36,15 @@ final class LauncherWindow: NSWindow {
             session.chooseKey(KeyBinding(event: event))
             return true
         }
+        if session.boardDraft != nil, mods == .command, code == kVK_Return {
+            session.saveBoardEditor()
+            return true
+        }
         guard !session.modal else { return false }
+        if mods == .command && code == kVK_ANSI_5 && session.preferences.showBoards {
+            session.go(Session.boards)
+            return true
+        }
         if mods == .command && code == kVK_Return, let selected = session.selection {
             session.locate(selected)
             return true
@@ -68,6 +76,20 @@ final class LauncherWindow: NSWindow {
             }
             return super.sendEvent(event)
         }
+        if let draft = session.boardDraft {
+            if event.type == .keyDown, (firstResponder as? NSTextView)?.hasMarkedText() != true {
+                let key = Int(event.keyCode)
+                if key == kVK_Escape {
+                    if !event.isARepeat { session.cancelBoardEditor() }
+                    return
+                }
+                if draft.action != .note && (key == kVK_Return || key == kVK_ANSI_KeypadEnter) {
+                    if !event.isARepeat { session.saveBoardEditor() }
+                    return
+                }
+            }
+            return super.sendEvent(event)
+        }
         if event.type == .leftMouseDown || event.type == .leftMouseDragged || event.type == .leftMouseUp {
             if pointer.track(event, in: session, height: contentView?.bounds.height ?? Theme.height) { return }
         }
@@ -77,6 +99,13 @@ final class LauncherWindow: NSWindow {
         }
         if event.type == .scrollWheel && pointer.tracking { return }
         if event.type == .scrollWheel, session.editing == nil {
+            if (session.onBoard || session.hasHomeContent) && abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
+                if event.phase == .ended || event.phase == .cancelled || event.phase == .began {
+                    turned = false
+                    scroll = 0
+                }
+                return super.sendEvent(event)
+            }
             if event.momentumPhase != [] { return }
             if event.phase == .began { turned = false; scroll = 0 }
             if event.phase == .ended || event.phase == .cancelled { turned = false; scroll = 0; return }
@@ -86,7 +115,7 @@ final class LauncherWindow: NSWindow {
             let precise = event.hasPreciseScrollingDeltas
             scroll += delta
             if (precise ? abs(scroll) > 24 : abs(scroll) > 0) && event.timestamp - lastTurn > 0.22 {
-                session.showPage(session.page + (scroll < 0 ? 1 : -1))
+                session.showPage((session.onBoard ? session.boardNumber : session.page) + (scroll < 0 ? 1 : -1))
                 turned = event.phase != []
                 lastTurn = event.timestamp
                 scroll = 0
@@ -122,8 +151,8 @@ final class LauncherWindow: NSWindow {
                     session.navigate(key == kVK_LeftArrow ? -1 : 1)
                     return
                 }
-            case kVK_PageDown: session.showPage(session.page + 1); return
-            case kVK_PageUp: session.showPage(session.page - 1); return
+            case kVK_PageDown: session.showPage((session.onBoard ? session.boardNumber : session.page) + 1); return
+            case kVK_PageUp: session.showPage((session.onBoard ? session.boardNumber : session.page) - 1); return
             case kVK_Return, kVK_ANSI_KeypadEnter:
                 if !event.isARepeat { session.activate(session.selection) }
                 return
@@ -148,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var statusItem: NSStatusItem?
     var hasMenuIcon: Bool { statusItem != nil }
     private let shortcut = Shortcut()
+    private var returningToFront = false
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
@@ -158,6 +188,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A hardware key can still point at an earlier copy after installation.
+        // Let the owner handle a normal reopen before touching the shared layout.
+        guard let owner = runningCopy(), let target = owner.bundleURL else { startLauncher(); return }
+        let options = NSWorkspace.OpenConfiguration()
+        options.activates = true
+        options.createsNewApplicationInstance = false
+        options.addsToRecentItems = false
+        options.promptsUserIfNeeded = false
+        NSWorkspace.shared.openApplication(at: target, configuration: options) { [weak self] app, _ in
+            Task { @MainActor in
+                if let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                    NSApp.terminate(nil)
+                } else {
+                    self?.startLauncher()
+                }
+            }
+        }
+    }
+
+    private func runningCopy() -> NSRunningApplication? {
+        #if WINDOW_TESTS
+        guard CommandLine.arguments.contains("--relay-check") else { return nil }
+        #endif
+        let current = NSRunningApplication.current
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first { other in
+            guard other.processIdentifier != current.processIdentifier, other.isFinishedLaunching, !other.isTerminated,
+                  let url = other.bundleURL, Bundle(url: url)?.bundleIdentifier == id else { return false }
+            if let a = other.launchDate, let b = current.launchDate, a != b { return a < b }
+            return other.processIdentifier < current.processIdentifier
+        }
+    }
+
+    private func startLauncher() {
+        #if WINDOW_TESTS
+        if CommandLine.arguments.contains("--relay-check") { exit(2) }
+        #endif
         let preferences = Preferences(from: defaults)
         #if WINDOW_TESTS
         session = Session(store: WindowTests.store, catalog: WindowTests.catalog, preferences: preferences, open: WindowTests.open)
@@ -198,7 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 self.updates.setAutomatic(next.automaticUpdateChecks)
             }
             if previous.theme != next.theme { self.setAppearance(next.theme) }
-            if previous.language != next.language || previous.desktop.hotkey != next.desktop.hotkey { self.setupMenus() }
+            if previous.language != next.language || previous.desktop.hotkey != next.desktop.hotkey ||
+               previous.showBoards != next.showBoards { self.setupMenus() }
             if previous.desktop.icons != next.desktop.icons { self.applyIconMode(next.desktop.icons) }
         }
         session.changeShortcut = { [weak self] desired in self?.setShortcut(desired) }
@@ -215,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         #if !WINDOW_TESTS
         session.openDocuments = { urls, item, done in SystemActions.launch(urls, using: item, completion: done) }
+        session.openWebsite = { NSWorkspace.shared.open($0) }
         #endif
         SystemActions.login(nil, session: session)
         content = LauncherContent(window: window, session: session, pointer: window.pointer, updates: updates)
@@ -232,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if self.session.recording {
                 self.session.recording = false
                 self.session.keyIssue = nil
-            } else { self.show() }
+            } else { self.toggleLauncher() }
         }
         #endif
         show()
@@ -262,10 +331,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationWillUnhide(_ notification: Notification) { content?.prepare() }
     func windowDidBecomeKey(_ notification: Notification) { content?.prepare() }
 
+    func applicationWillBecomeActive(_ notification: Notification) {
+        // Launch Services can activate a background window just before delivering its
+        // reopen event. Keep that activation distinct from opening an already focused app.
+        returningToFront = window?.isVisible == true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.returningToFront = false }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if session.showingSettings && session.pane == .dockApps { session.toggleSettings() }
-        show()
+        guard session != nil else { return false }
+        // A Dock replacement preview has its own “return to launcher” flow.
+        if session.showingSettings && session.pane == .dockApps {
+            session.toggleSettings()
+            show()
+        } else if flag && !returningToFront {
+            toggleLauncher()
+        } else {
+            show()
+        }
         return false
+    }
+
+    // Launch Services sends reopen events for shortcuts configured to open the .app.
+    // Order out the window to keep the process, active editor and draft intact.
+    func toggleLauncher() {
+        guard NSApp.modalWindow == nil, window.attachedSheet == nil else { return }
+        if window.isVisible && window.isKeyWindow && !window.isMiniaturized &&
+           NSApp.isActive && !NSApp.isHidden && window.isOnActiveSpace {
+            window.pointer.cancel(session)
+            session.hide()
+        } else {
+            show()
+        }
     }
 
     func applicationWillResignActive(_ notification: Notification) {
@@ -334,7 +434,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if !session.showingSettings { settings() }
     }
 
-    @objc private func add() { session.createFolder() }
+    @objc private func add() {
+        if session.inBoards { session.startWebsite() }
+        else { session.createFolder() }
+    }
+    @objc private func boards() { session.go(Session.boards) }
     @objc private func focusSearch() { session.focusRequest += 1 }
     @objc private func rescan() { Icons.clear(); session.refresh() }
     @objc private func home() { session.go(Layout.home) }
@@ -393,9 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             statusItem?.menu = menu
             button.performClick(nil)
             statusItem?.menu = nil
-        } else if window.isVisible && window.isKeyWindow && window.attachedSheet == nil {
-            session.hide()
-        } else { show() }
+        } else { toggleLauncher() }
     }
 
     private func setupStatusItem() {
@@ -436,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         command(apps, session.t(.all), "2", #selector(allApps))
         command(apps, session.t(.rare), "3", #selector(rare))
         command(apps, session.t(.recent), "4", #selector(recent))
+        if session.preferences.showBoards { command(apps, session.t(.boards), "5", #selector(boards)) }
 
         let edit = menu(session.t(.edit))
         command(edit, session.t(.undoLayout), "z", #selector(undoGrid))
@@ -458,9 +561,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(show) { return NSApp.modalWindow == nil }
-        if item.action == #selector(settings) || item.action == #selector(statusSettings) { return session.editing == nil && NSApp.modalWindow == nil }
+        if item.action == #selector(settings) || item.action == #selector(statusSettings) {
+            return session.editing == nil && session.boardDraft == nil && NSApp.modalWindow == nil
+        }
         if item.action == #selector(toggleShortcut) { item.state = session.shortcutEnabled ? .on : .off }
-        if item.action == #selector(add) && session.readOnly { return false }
+        if item.action == #selector(add) {
+            item.title = session.t(session.inBoards ? .boardAddSite : .newFolder)
+            if session.readOnly || (session.inBoards && !session.canEditBoards) { return false }
+        }
         if item.action == #selector(undoGrid) { return !session.modal && session.canUndo && !(window.firstResponder is NSTextView) }
         if item.action == #selector(redoGrid) { return !session.modal && session.canRedo && !(window.firstResponder is NSTextView) }
         return !session.modal && NSApp.modalWindow == nil

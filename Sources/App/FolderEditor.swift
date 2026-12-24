@@ -83,7 +83,12 @@ struct FolderEditor: View {
             .padding(11)
             .background(Theme.input, in: RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(focused ? session.tint.opacity(0.75) : Theme.line))
-            .onAppear { DispatchQueue.main.async { focused = true } }
+            .onAppear {
+                DispatchQueue.main.async {
+                    guard session.editing == action else { return }
+                    focused = true
+                }
+            }
     }
 
     private var iconEditor: some View {

@@ -17,12 +17,21 @@ struct LauncherView: View {
                 if !session.searching && (session.rareSection || session.group == Session.recent) {
                     SmartBar(session: session).frame(height: 40)
                 }
-                if !session.favoriteIDs.isEmpty && !session.searching {
+                if !session.favoriteIDs.isEmpty && !session.searching && !session.onBoard {
                     FavoriteStrip(session: session).frame(height: 46)
                 }
                 Color.clear.frame(height: 9)
-                ApplicationGrid(session: session)
-                footer.frame(height: 55)
+                if session.onBoard {
+                    BoardView(session: session)
+                    BoardFooter(session: session).frame(height: 55)
+                } else {
+                    if session.hasHomeContent, let home = session.homePage {
+                        HomeGrid(session: session, cursor: session.cursor, page: home)
+                    } else {
+                        ApplicationGrid(session: session)
+                    }
+                    footer.frame(height: 55)
+                }
             }
             .padding(.horizontal, 32)
             .disabled(session.modal)
@@ -33,6 +42,11 @@ struct LauncherView: View {
                     Color.black.opacity(0.35).onTapGesture { session.toggleSettings() }
                         .transition(.opacity)
                     SettingsView(session: session, updates: updates).transition(panelTransition)
+                } else if let draft = session.boardDraft {
+                    Color.black.opacity(0.52).onTapGesture {
+                        if draft.action != .note && draft.action != .website { session.cancelBoardEditor() }
+                    }.transition(.opacity)
+                    BoardEditor(session: session, draft: draft).id(draft.id).transition(panelTransition)
                 } else if let action = session.editing {
                     Color.black.opacity(0.52).onTapGesture { session.cancel() }
                         .transition(.opacity)
@@ -49,7 +63,7 @@ struct LauncherView: View {
         .ignoresSafeArea()
         .onChange(of: session.focusRequest) { _, _ in searching = true }
         .onChange(of: session.group) { _, _ in searching = false }
-        .onChange(of: session.modal) { _, presented in if presented { searching = false } }
+        .onChange(of: session.modal) { _, presented in if presented && searching { searching = false } }
     }
 
     private var panelTransition: AnyTransition {
@@ -70,18 +84,24 @@ struct LauncherView: View {
                 }
                 Spacer()
                 if compact { compactContext }
-                Button(action: session.createFolder) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "folder.badge.plus").font(.system(size: 15))
-                        if !compact { Text(session.t(.newFolder)).font(.system(size: 13, weight: .medium)) }
+                if session.onBoard || session.atHome {
+                    BoardAddMenu(session: session)
+                } else {
+                    let site = session.inBoards
+                    let label = session.t(site ? .boardAddSite : .newFolder)
+                    Button(action: site ? session.startWebsite : session.createFolder) {
+                        HStack(spacing: 7) {
+                            Image(systemName: site ? "globe" : "folder.badge.plus").font(.system(size: 15))
+                            if !compact { Text(label).font(.system(size: 13, weight: .medium)) }
+                        }
+                        .padding(.horizontal, compact ? 0 : 12).frame(minWidth: 34, minHeight: 34)
                     }
-                    .padding(.horizontal, compact ? 0 : 12).frame(minWidth: 34, minHeight: 34)
+                    .buttonStyle(toolbarStyle)
+                    .foregroundStyle(compact ? Theme.muted : Theme.text)
+                    .accessibilityLabel(label)
+                    .disabled(session.readOnly || (site && !session.canEditBoards))
+                    .help(session.t(site ? .boardAddSite : .createFolder) + "  ⌘N")
                 }
-                .buttonStyle(toolbarStyle)
-                .foregroundStyle(compact ? Theme.muted : Theme.text)
-                .accessibilityLabel(session.t(.newFolder))
-                .disabled(session.readOnly)
-                .help(session.t(.createFolder) + "  ⌘N")
                 Button(action: session.toggleSettings) {
                     Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
                         .frame(width: 34, height: 34)
@@ -96,19 +116,27 @@ struct LauncherView: View {
                 .help(settingsTitle + "  ⌘,")
                 .accessibilityLabel(settingsTitle)
                 Menu {
+                    if session.atHome {
+                        Menu {
+                            PopularityMenu(session: session).pickerStyle(.inline)
+                        } label: { Label(session.t(.popularity), systemImage: "arrow.up.arrow.down") }
+                        Divider()
+                    }
                     Button(session.t(.rescan)) { Icons.clear(); session.refresh() }
                     Button(session.t(.undoLayout)) { session.history(redo: false) }.disabled(!session.canUndo)
                     Button(session.t(.redoLayout)) { session.history(redo: true) }.disabled(!session.canRedo)
                     Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)
-                    if session.canArrange && session.items.contains(where: Layout.isGap) {
-                        Button(session.t(.compact)) { session.pack() }
-                    }
-                    Divider()
-                    Button(session.t(.exportLayout)) { session.backupAction(false) }.disabled(session.locked)
-                    Button(session.t(.importLayout)) { session.backupAction(true) }.disabled(session.readOnly)
-                    if session.layout.titles[session.group] != nil && !session.readOnly {
-                        Button(session.t(.renameFolderMenu)) { session.begin(.rename(session.group)) }
-                        Button(session.t(.dissolveFolderMenu)) { session.begin(.dissolve(session.group)) }
+                    if !session.onBoard {
+                        if session.canArrange && session.items.contains(where: Layout.isGap) {
+                            Button(session.t(.compact)) { session.pack() }
+                        }
+                        Divider()
+                        Button(session.t(.exportLayout)) { session.backupAction(false) }.disabled(session.locked)
+                        Button(session.t(.importLayout)) { session.backupAction(true) }.disabled(session.readOnly)
+                        if session.layout.titles[session.group] != nil && !session.readOnly {
+                            Button(session.t(.renameFolderMenu)) { session.begin(.rename(session.group)) }
+                            Button(session.t(.dissolveFolderMenu)) { session.begin(.dissolve(session.group)) }
+                        }
                     }
                     Divider()
                     Button(session.t(.hide)) { session.hide() }
@@ -124,10 +152,10 @@ struct LauncherView: View {
             }
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                TextField(session.t(.search), text: $session.query).textFieldStyle(.plain)
+                TextField(session.t(session.searchPrompt), text: $session.query).textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .focused($searching)
-                    .accessibilityLabel(session.t(.search))
+                    .accessibilityLabel(session.t(session.searchPrompt))
                 if session.query.isEmpty {
                     if !compact { Text("⌘F").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted) }
                 } else {
@@ -161,6 +189,7 @@ struct LauncherView: View {
         section(Session.all, session.t(.all), "square.grid.3x3")
         section(Layout.rare, session.t(.rare), "archivebox")
         section(Session.recent, session.t(.recent), "sparkles")
+        if session.preferences.showBoards { section(Session.boards, session.t(.boards), "rectangle.3.group") }
     }
 
     private var compactNavigation: some View {
@@ -174,18 +203,7 @@ struct LauncherView: View {
                 .help(session.t(.closeSearch) + "  Esc")
                 Text(count).font(.system(size: 12, weight: .medium)).monospacedDigit()
             } else if let parent = session.parent(of: session.group) {
-                Button(action: session.back) {
-                    Image(systemName: "chevron.left").frame(width: 34, height: 34)
-                }
-                .buttonStyle(Press(fill: session.hovering == .group(parent) ? session.tint.opacity(0.25) : .clear))
-                .accessibilityLabel(session.t(.back))
-                .help(session.label(parent) + "  Esc")
-                .gridTarget(.group(parent))
-                if parent != Layout.home {
-                    section(Layout.home, session.t(.home), "square.grid.2x2.fill")
-                }
-                Text(session.label(session.group)).font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.text).lineLimit(1).help(session.pathTitle(session.group))
+                folderBack(parent)
             } else {
                 sections
             }
@@ -199,6 +217,8 @@ struct LauncherView: View {
     private var compactContext: some View {
         if session.atHome {
             PageMenu(session: session)
+        } else if session.onBoard {
+            BoardPageMenu(session: session)
         } else if session.searching {
             locateButton
         }
@@ -207,17 +227,18 @@ struct LauncherView: View {
     private var locateButton: some View {
         CursorContent(cursor: session.cursor) { id in
             if let id {
+                let title = session.t(session.locateTitle(id))
                 Button { searching = false; session.locate(id) } label: {
                     if compact {
                         Image(systemName: "scope").font(.system(size: 16)).frame(width: 34, height: 34)
                             .foregroundStyle(session.tint)
                     } else {
-                        Label(session.t(.locate), systemImage: "scope").padding(.horizontal, 10).frame(height: 30)
+                        Label(title, systemImage: "scope").padding(.horizontal, 10).frame(height: 30)
                     }
                 }
                 .buttonStyle(Press(fill: compact ? .clear : session.tint.opacity(0.1)))
-                .accessibilityLabel(session.t(.locate))
-                .help(session.t(.locate) + "  ⌘↩")
+                .accessibilityLabel(title)
+                .help(title + "  ⌘↩")
             }
         }
     }
@@ -230,27 +251,19 @@ struct LauncherView: View {
                 }
                 .buttonStyle(Press(fill: Theme.surface.opacity(0.08)))
             } else if let parent = session.parent(of: session.group) {
-                Button { session.back() } label: {
-                    Image(systemName: "chevron.left").frame(width: 31, height: 31)
-                }
-                .buttonStyle(Press(fill: Theme.surface.opacity(0.07)))
-                .help(session.t(.back) + "  Esc")
-                breadcrumb(Layout.home, text: session.t(.home))
-                if parent != Layout.home {
-                    Image(systemName: "chevron.right").foregroundStyle(Theme.muted).font(.caption)
-                    breadcrumb(parent, text: session.label(parent))
-                }
-                Image(systemName: "chevron.right").foregroundStyle(Theme.muted).font(.caption)
-                Text(session.label(session.group)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    .help(session.pathTitle(session.group))
+                folderBack(parent)
             } else {
                 sections
             }
             Spacer(minLength: 8)
             if session.searching { locateButton }
             if session.atHome { PageMenu(session: session) }
-            Text(count).foregroundStyle(Theme.muted).font(.system(size: 12, weight: .medium)).monospacedDigit()
-                .padding(.trailing, 6)
+            if session.onBoard {
+                BoardPageMenu(session: session)
+            } else {
+                Text(count).foregroundStyle(Theme.muted).font(.system(size: 12, weight: .medium)).monospacedDigit()
+                    .padding(.trailing, 6)
+            }
         }
     }
 
@@ -264,12 +277,62 @@ struct LauncherView: View {
         return "\(start + 1)–\(start + session.grid.count) \(session.t(.ofTotal)) \(n)"
     }
 
-    private func breadcrumb(_ id: String, text: String) -> some View {
-        Button { session.go(id) } label: {
-            Text(text).font(.system(size: 13)).lineLimit(1).foregroundStyle(Theme.muted)
-                .padding(.horizontal, 6).frame(height: 31)
-        }.buttonStyle(Press(fill: session.hovering == .group(id) ? session.tint.opacity(0.25) : .clear))
-            .gridTarget(.group(id))
+    // Keep the gap and padding inside the button so back works across the entire title.
+    // The shortcut to Home remains a separate target in a nested folder.
+    private func folderBack(_ parent: String) -> some View {
+        let nested = parent != Layout.home
+        let title = session.label(session.group)
+        let back = session.t(.back) + " · " + session.label(parent)
+        let dragging = session.hovering == .group(parent)
+        return HStack(spacing: 0) {
+            if nested && !compact {
+                Button(action: session.back) { backArrow.frame(width: 38, height: 38) }
+                    .buttonStyle(Press())
+                    .accessibilityLabel(back)
+                    .help(back + "  Esc")
+                Button { session.go(Layout.home) } label: {
+                    Text(session.t(.home)).font(.system(size: 13)).lineLimit(1)
+                        .padding(.horizontal, 10).frame(height: 38)
+                }
+                .foregroundStyle(Theme.muted)
+                .buttonStyle(Press(fill: session.hovering == .group(Layout.home) ? session.tint.opacity(0.25) : .clear))
+                .gridTarget(.group(Layout.home))
+            }
+            Button(action: session.back) {
+                HStack(spacing: compact ? 5 : 10) {
+                    if compact || !nested { backArrow }
+                    if !compact {
+                        if nested { separator }
+                        Text(session.label(parent)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                        separator
+                    }
+                    Text(title).font(.system(size: compact ? 14 : 16, weight: .semibold))
+                        .foregroundStyle(Theme.text).layoutPriority(1)
+                }
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.trailing, 12).padding(.leading, !compact && nested ? 3 : 0)
+                .frame(minHeight: 38)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(Press(fill: dragging ? session.tint.opacity(0.25) : .clear))
+            .accessibilityLabel(title + " · " + back)
+            .help(session.pathTitle(session.group) + "  ·  " + back + "  Esc")
+            .gridTarget(.group(parent))
+            if nested && compact {
+                section(Layout.home, session.t(.home), "square.grid.2x2.fill")
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var backArrow: some View {
+        Image(systemName: "chevron.left")
+            .frame(width: compact ? 34 : 31, height: compact ? 34 : 31)
+            .background(compact ? .clear : Theme.surface.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var separator: some View {
+        Image(systemName: "chevron.right").foregroundStyle(Theme.muted).font(.caption)
     }
 
     private func section(_ id: String, _ title: String, _ icon: String) -> some View {
@@ -278,7 +341,7 @@ struct LauncherView: View {
         let button = Button { searching = false; session.openSection(id) } label: {
             HStack(spacing: 7) {
                 Image(systemName: icon)
-                if !compact { Text(title) }
+                if !compact { Text(title).lineLimit(1).minimumScaleFactor(0.82) }
                 if !compact && id == Layout.rare && session.manualCount > 0 {
                     Text("\(session.manualCount)").font(.system(size: 11, weight: .medium))
                         .monospacedDigit().frame(minWidth: 18, minHeight: 18)
@@ -287,7 +350,7 @@ struct LauncherView: View {
             }
             .font(.system(size: compact ? 15 : 13, weight: .medium))
             .foregroundStyle(selected || hit ? session.tint : Theme.muted)
-            .padding(.horizontal, compact ? 0 : 12)
+            .padding(.horizontal, compact ? 0 : (session.preferences.showBoards ? 9 : 12))
             .frame(minWidth: 36, minHeight: 33)
         }
         .buttonStyle(Press(fill: session.tint.opacity(hit ? 0.26 : (selected ? 0.105 : 0)),
@@ -296,7 +359,7 @@ struct LauncherView: View {
         .help(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         return Group {
-            if id == Session.all || id == Session.recent { button }
+            if id == Session.all || id == Session.recent || id == Session.boards { button }
             else { button.gridTarget(.group(id)) }
         }
     }
@@ -315,6 +378,14 @@ struct LauncherView: View {
                     Button(session.t(.toNew), action: session.createFolder)
                 }.fixedSize()
                 Button(session.t(.clearMarks)) { session.clearSelection() }.buttonStyle(.plain)
+            } else if session.atHome && !session.preferences.hideHomeExtras && session.homeState == nil {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(session.tint)
+                Text(session.t(.homeUnreadable)).foregroundStyle(session.tint)
+                Button(session.t(.tryAgain), action: session.loadHome).buttonStyle(.plain)
+            } else if session.atHome, let problem = session.boardIssue {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(session.tint)
+                Text(session.t(problem)).lineLimit(2)
+                Button(session.t(.close)) { session.boardIssue = nil }.buttonStyle(.plain)
             } else if let notice = session.notice, session.editing == nil {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(session.tint)
                 Text(session.t(notice.key, notice.context)).foregroundStyle(session.tint).lineLimit(2)
@@ -372,9 +443,25 @@ struct LauncherView: View {
         case .center(let id): return session.layout.titles[id] == nil ? session.t(.createFolder) : session.t(.moveToFolder, session.label(id))
         case .before, .after: return session.t(.moveHere)
         case .page(let index), .pageArrow(let index): return session.t(.moveToPage, String(index + 1))
+        case .homeGroup(let id):
+            let target = session.homePage?.groups.first { $0.id == id }
+            return session.t(.homeGroupDrop, target.map(session.groupTitle) ?? session.t(.boardQuick))
         case .group(let id): return session.t(.moveToFolder, session.label(id))
         case nil:
             if session.preferences.desktop.locked { return session.t(.lockedHint) }
+            if let id = session.boardCursor, let item = session.homePage?.shortcuts.first(where: { $0.id == id }) {
+                switch item.target {
+                case .app(let bookmark): return bookmark.resolve(in: session.apps)?.name ?? session.t(.boardMissingApp)
+                case .site(let site): return site.address
+                }
+            }
+            if session.homeSorted {
+                let period = session.t(.popularityPeriod, String(session.preferences.popularityDays))
+                if let selection, session.apps[selection] != nil {
+                    return session.label(selection) + "  ·  " + session.t(.popularityCount, String(session.launchCount(selection))) + "  ·  " + period
+                }
+                return session.t(.popularity) + "  ·  " + period
+            }
             if let id = selection, session.searching || session.catalogView {
                 return session.pathTitle(id) + (session.dateLabel(id).map { "  ·  " + $0 } ?? "")
             }

@@ -3,15 +3,47 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
 compiler=(xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0")
-if [[ "${1:-}" == "--icons" ]]; then
+if [[ $# == 0 || "${1:-}" == "--boards" || "${1:-}" == "--window" ]]; then
+    cp -R Resources/*.lproj .build/
+    "${compiler[@]}" Sources/Core/*.swift Tests/BoardTests.swift -o .build/BoardTests
+    .build/BoardTests
+    if [[ "${1:-}" == "--boards" ]]; then exit 0; fi
+fi
+if [[ "${1:-}" == "--board-window" ]]; then
     ./build.sh --window-tests
-    log="$PWD/.build/folder-tests.log"
+    log="$PWD/.build/boards-window.log"
+    err="$PWD/.build/boards-window.err"
     : > "$log"
-    open -n -W --stdout "$log" --stderr "$PWD/.build/folder-tests.err" .build/WindowTests.app --args --folder-icons
+    run_id="$(uuidgen)"
+    if [[ "${2:-}" == "--board-favicons" ]]; then
+        open -n -W --stdout "$log" --stderr "$err" .build/WindowTests.app --args "$run_id" --board-window --board-favicons
+    else
+        open -n -W --stdout "$log" --stderr "$err" .build/WindowTests.app --args "$run_id" --board-window
+    fi
+    grep -q '^Boards window OK$' "$log" || { cat "$log" "$err" >&2; exit 1; }
+    open -n -W --stdout "$log" --stderr "$err" .build/WindowTests.app --args "$run_id" --board-window --restore
     cat "$log"
-    grep -q '^Icons OK$' "$log" || { cat .build/folder-tests.err >&2; exit 1; }
+    grep -q '^Boards restored OK$' "$log" || { cat "$err" >&2; exit 1; }
     exit 0
 fi
+case "${1:-}" in
+    --editor-focus|--home-window|--reopen|--icons)
+        case "$1" in
+            --editor-focus) flag=editor-focus; name=editor-focus; marker=Focus ;;
+            --home-window) flag=home-window; name=home-window; marker=Home ;;
+            --reopen) flag=reopen-check; name=reopen-check; marker=Reopen ;;
+            --icons) flag=folder-icons; name=folder-tests; marker=Icons ;;
+        esac
+        ./build.sh --window-tests
+        log="$PWD/.build/$name.log"
+        err="$PWD/.build/$name.err"
+        : > "$log"
+        : > "$err"
+        open -n -W --stdout "$log" --stderr "$err" .build/WindowTests.app --args "--$flag"
+        cat "$log"
+        grep -qx "$marker OK" "$log" || { cat "$err" >&2; exit 1; }
+        exit 0 ;;
+esac
 if [[ "${1:-}" != "--updates" && "${1:-}" != "--smart" ]]; then
     "${compiler[@]}" Sources/Core/{Catalog,Layout,FolderStyle,Preferences,DockLauncher}.swift Tests/DockTests.swift -o .build/DockTests
     .build/DockTests

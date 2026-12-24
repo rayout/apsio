@@ -101,12 +101,28 @@ enum WindowTests {
 
     private static func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
 
+    // Activation and the SwiftUI field editor are delivered on separate AppKit turns.
+    // Wait for the actual state instead of assuming it happened in a fixed 300 ms.
+    private static func waitForWindow(_ condition: () -> Bool) async {
+        for _ in 0..<45 {
+            if condition() { return }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+        }
+    }
+
     private static func snapshot(_ window: NSWindow, _ name: String) throws {
         guard let view = window.contentView?.superview,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { throw Issue("Не удалось получить содержимое окна") }
         view.layoutSubtreeIfNeeded()
         view.cacheDisplay(in: view.bounds, to: rep)
+        if name.hasPrefix("HomeSite") {
+            guard let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.90]) else {
+                throw Issue("Сбой JPEG")
+            }
+            try jpg.write(to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("\(name).jpg"))
+            return
+        }
         guard let png = rep.representation(using: .png, properties: [:]) else { throw Issue("Сбой PNG") }
         try png.write(to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("\(name).png"))
     }
@@ -388,6 +404,596 @@ enum WindowTests {
         try? FileManager.default.removeItem(at: store.directory)
     }
 
+    // Only the test target accepts these synthetic events. All examples use system apps and public URLs.
+    private static func boardWindow(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        var websites: [URL] = []
+        session.openWebsite = { websites.append($0); return true }
+        let record = store.directory.appendingPathComponent("grid-before-boards")
+        if restoring {
+            let start = session.currentBoard
+            try check("После холодного запуска открыта назначенная доска",
+                      session.onBoard && session.boardCount == 2 && start?.name == "Студия" &&
+                      start?.groups.count == 2 && start?.note.contains("прототип") == true)
+            try check("Ярлыки восстановлены без запуска приложений", start?.shortcuts.count == 10 && requests.isEmpty && websites.isEmpty)
+            if let extra = session.boardState?.book.pages.last?.shortcuts.first, case .site(let site) = extra.target {
+                try check("После перезапуска у сайта осталась картинка без исходного файла", site.picture != nil)
+            } else { throw Issue("Пропал сайт с локальной картинкой") }
+            let saved = try Data(contentsOf: store.boardsFile)
+            session.preferences.showBoards = false
+            await settle()
+            try check("После отключения нет вкладки и её клавиши",
+                      session.atHome && session.boardState == nil &&
+                      NSApp.mainMenu?.items.flatMap { $0.submenu?.items ?? [] }.contains { $0.keyEquivalent == "5" } == false)
+            session.preferences.showBoards = true
+            let after = try Data(contentsOf: store.boardsFile)
+            try check("Доска вернулась без изменений", after == saved && session.currentBoard == start)
+            let before = try Data(contentsOf: record)
+            let grid = try Data(contentsOf: store.file)
+            try check("Работа с досками не изменила обычную сетку", grid == before)
+            try FileManager.default.removeItem(at: store.directory)
+            defaults.removePersistentDomain(forName: suite)
+            print("Boards restored OK")
+            return
+        }
+
+        try Data(contentsOf: store.file).write(to: record)
+        session.preferences.motion.speed = .off
+        session.preferences.desktop.accent = .lime
+        session.pane = .gridOptions
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "BoardsSettings")
+        try await click(654, 456, in: window)
+        try check("Переключатель в сетке включает доски", session.preferences.showBoards && session.showingSettings)
+        try await click(640, 529, in: window)
+        try check("После включения доски видны сразу", session.onBoard && session.currentBoard?.shortcuts.isEmpty == true)
+        try snapshot(window, "BoardsEmpty")
+        session.editBoard(.widgetHelp)
+        await settle()
+        try snapshot(window, "BoardsWidgetHelp")
+        key(kVK_Return, "\r", false)
+        try check("Памятка Apple доступна без сети и не меняет доску", !session.modal && websites.isEmpty &&
+                  !FileManager.default.fileExists(atPath: store.boardsFile.path))
+        key(kVK_ANSI_1, "1", true)
+        try check("⌘1 возвращает сетку", session.atHome)
+        await settle()
+        try await click(502, 96, in: window)
+        try check("Вкладка открывается мышью", session.onBoard)
+        try await click(538, 403, in: window)
+        try check("Кнопка пустой группы открывает выбор приложения", session.boardDraft?.action == .application)
+        key(kVK_Escape, "", false)
+        key(kVK_ANSI_1, "1", true)
+        key(kVK_ANSI_5, "5", true)
+        try check("⌘5 открывает доски", session.onBoard)
+        await settle()
+        key(kVK_ANSI_N, "n", true)
+        await settle()
+        try check("⌘N на доске создаёт ссылку", session.boardDraft?.action == .website && session.editing == nil)
+        session.boardDraft?.address = "file:///tmp/document"
+        key(kVK_Return, "\r", false)
+        try check("Недопустимый адрес не запускается", session.boardDraft?.problem == .boardInvalidURL && websites.isEmpty)
+        key(kVK_Escape, "", false)
+        try check("Esc закрывает только редактор", session.boardDraft == nil && session.onBoard)
+        await settle()
+        let url = URL(string: "https://developer.apple.com/documentation/")!
+        session.query = url.absoluteString
+        await settle()
+        key(kVK_ANSI_N, "n", true)
+        try check("⌘N превращает адрес из поиска на доске в черновик", session.boardDraft?.address == url.absoluteString &&
+                  session.onBoard && session.editing == nil && websites.isEmpty)
+        key(kVK_Escape, "", false)
+        await settle()
+        let drop = ImageDrop()
+        defer { drop.draggingPasteboard.releaseGlobally() }
+        try drop.send(url, to: window)
+        await settle()
+        try check("Перенос URL из браузера открывает черновик", session.boardDraft?.address == url.absoluteString && websites.isEmpty)
+        session.boardDraft?.name = "Apple Developer"
+        await settle()
+        try snapshot(window, "BoardsLink")
+        let liveIcons = arguments.contains("--board-favicons")
+        if liveIcons {
+            try await click(392, 359, in: window)
+            for _ in 0..<32 where session.boardDraft?.loading == true { await settle() }
+            try check("Кнопка получает значок с developer.apple.com", session.boardDraft?.picture != nil)
+            try snapshot(window, "BoardsLinkIcon")
+        }
+        key(kVK_Return, "\r", false)
+        try check("Return сохраняет ярлык", session.currentBoard?.shortcuts.count == 1 && session.boardDraft == nil)
+        guard let first = session.currentBoard else { throw Issue("Доска не создана") }
+        let group = first.groups[0].id
+        session.editBoard(.page, target: first.id)
+        session.boardDraft?.name = "Студия"
+        session.saveBoardEditor()
+        session.editBoard(.group, target: group)
+        session.boardDraft?.name = "Работа"
+        session.saveBoardEditor()
+        await settle()
+        try await click(755, 178, in: window)
+        try check("Клик по заметке открывает редактор", session.boardDraft?.action == .note)
+        session.boardDraft?.name = "Проверить прототип в светлой теме"
+        await settle()
+        try snapshot(window, "BoardsNote")
+        key(kVK_Return, "\r", true)
+        try check("Заметку можно сохранить клавишами ⌘Return", session.currentBoard?.note.contains("прототип") == true)
+        func add(_ name: String, _ group: UUID) throws {
+            guard let app = catalog.first(where: { $0.englishName == name }) else { throw Issue(name) }
+            session.addToBoard(app, page: first.id, group: group)
+        }
+        session.editBoard(.application, group: group)
+        session.boardDraft?.name = "Safari"
+        await settle()
+        try snapshot(window, "BoardsSingleApp")
+        try await click(435, 235, in: window)
+        try check("Клик по результату добавляет Safari", session.boardDraft == nil && session.currentBoard?.shortcuts.count == 2)
+        try add("Calendar", group)
+        try add("Notes", group)
+        session.editBoard(.website, group: group)
+        session.boardDraft?.name = "GitHub"
+        session.boardDraft?.address = "https://github.com/rayout/apsio"
+        if liveIcons {
+            session.boardDraft?.loadIcon()
+            for _ in 0..<32 where session.boardDraft?.loading == true { await settle() }
+            try check("Получен значок с github.com", session.boardDraft?.picture != nil)
+        }
+        session.saveBoardEditor()
+        try add("Terminal", group)
+        session.editBoard(.group)
+        session.boardDraft?.name = "Творчество"
+        session.saveBoardEditor()
+        guard let art = session.currentBoard?.groups.last?.id else { throw Issue("Группа не создана") }
+        try add("Photos", art)
+        try add("Music", art)
+        try add("Freeform", art)
+        session.editBoard(.website, group: art)
+        session.boardDraft?.name = "Unsplash"
+        session.boardDraft?.address = "https://unsplash.com/"
+        session.saveBoardEditor()
+        session.editBoard(.application, group: art)
+        await settle()
+        try snapshot(window, "BoardsApps")
+        key(kVK_Escape, "", false)
+        session.toggleStartBoard()
+        session.editBoard(.page)
+        session.boardDraft?.name = "Личное"
+        session.saveBoardEditor()
+        try check("Создание второй доски переключает страницу", session.boardNumber == 1)
+        session.editBoard(.website)
+        session.boardDraft?.name = "Apsio"
+        session.boardDraft?.address = "https://rayout.github.io/apsio/"
+        await settle()
+        let iconFile = store.directory.appendingPathComponent("apsio-neutral.png")
+        let fixture = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("ProjectResume.iconset/icon_512x512.png")
+        try Data(contentsOf: fixture).write(to: iconFile)
+        let pictureDrop = ImageDrop()
+        defer { pictureDrop.draggingPasteboard.releaseGlobally() }
+        pictureDrop.draggingLocation = NSPoint(x: 280, y: 638 - 303)
+        try pictureDrop.send(iconFile, to: window)
+        await settle()
+        for _ in 0..<6 where session.boardDraft?.loading == true { await settle() }
+        try FileManager.default.removeItem(at: iconFile)
+        try check("Собственная картинка сайта перетащена и сохранена в черновике", session.boardDraft?.picture != nil)
+        try snapshot(window, "BoardsLinkPicture")
+        key(kVK_Return, "\r", false)
+        try check("Ссылка с локальным значком не отправляет запросов", session.boardDraft == nil && websites.isEmpty)
+        key(kVK_PageUp, "", false)
+        try check("Page Up возвращает на первую доску", session.boardNumber == 0)
+        await settle()
+        try snapshot(window, "BoardsDark")
+        key(kVK_RightArrow, "", false)
+        key(kVK_DownArrow, "", false)
+        try check("Стрелки переходят к началу второй группы", session.boardCursor == session.currentBoard?.groups.last?.items.first?.id)
+        key(kVK_UpArrow, "", false)
+        key(kVK_Return, "\r", false)
+        try check("Ссылка получает один вызов, окно скрывается", websites == [url] && requests.isEmpty && !window.isVisible)
+        delegate.show()
+        await settle()
+        try check("Повторный показ открывает стартовую доску", session.onBoard && window.isVisible && session.currentBoard?.id == first.id)
+        session.query = "developer.apple"
+        await settle()
+        try snapshot(window, "BoardsSearch")
+        key(kVK_Return, "\r", true)
+        try check("⌘Return из поиска находит сайт на доске", session.onBoard && session.boardCursor == session.currentBoard?.shortcuts.first?.id)
+        session.query = "developer.apple"
+        await settle()
+        try await click(85, 170, in: window)
+        try check("Клик по результату поиска открывает сайт один раз", websites == [url, url] && !window.isVisible)
+        delegate.show()
+        await settle()
+        try await click(85, 357, in: window)
+        try check("Мышь открывает ровно один сайт", websites == [url, url, url] && requests.isEmpty && !window.isVisible)
+        delegate.show()
+        await settle()
+        for (x, y, bundle) in [(188, 357, "com.apple.Safari"), (128, 174, "com.apple.clock"), (425, 203, "com.apple.iCal")] {
+            let count = requests.count
+            let expected = catalog.first { $0.bundle == bundle }?.url
+            try await click(CGFloat(x), CGFloat(y), in: window)
+            try check("Клик адресован только \(bundle)", requests.count == count + 1 && requests.last == expected &&
+                      websites.count == 3 && !window.isVisible)
+            delegate.show()
+            await settle()
+        }
+        try await click(861, 609, in: window)
+        try check("Правая стрелка листает на вторую доску", session.boardNumber == 1)
+        try await click(772, 609, in: window)
+        try check("Левая стрелка возвращает первую доску", session.boardNumber == 0)
+        if let source = session.currentBoard?.shortcuts.first?.id {
+            let change = ImageDrop()
+            defer { change.draggingPasteboard.releaseGlobally() }
+            change.draggingLocation = NSPoint(x: 602, y: 638 - 523)
+            try change.send(Data(source.uuidString.utf8), kind: .init("local.projectresume.board-shortcut"), to: window)
+            await settle()
+            try check("Перетаскивание ярлыка на свободное место во второй группе",
+                      session.currentBoard?.groups.last?.items.last?.id == source)
+            key(kVK_ANSI_Z, "z", true)
+            await settle()
+            try check("⌘Z возвращает ярлык в первую группу", session.currentBoard?.shortcuts.first?.id == source)
+            let reorder = ImageDrop()
+            defer { reorder.draggingPasteboard.releaseGlobally() }
+            reorder.draggingLocation = NSPoint(x: 294, y: 638 - 359)
+            try reorder.send(Data(source.uuidString.utf8), kind: .init("local.projectresume.board-shortcut"), to: window)
+            await settle()
+            try check("Перенос на значок вставляет ярлык перед ним", session.currentBoard?.shortcuts[1].id == source)
+            key(kVK_ANSI_Z, "z", true)
+            await settle()
+        }
+        session.preferences.compactHeader = true
+        session.preferences.theme = .light
+        session.preferences.language = .en
+        session.boardCursor = nil
+        await settle()
+        try snapshot(window, "BoardsLight")
+        session.preferences.compactHeader = false
+        session.preferences.language = .de
+        session.go(Layout.home)
+        await settle()
+        try snapshot(window, "BoardsGermanHome")
+        session.go(Session.boards)
+        session.pane = .gridOptions
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "BoardsGermanSettings")
+        session.toggleSettings()
+        session.preferences.language = .ru
+        session.preferences.theme = .dark
+        session.preferences.motion.speed = .quick
+        session.showPage(1)
+        await settle()
+        session.showPage(0)
+        await settle()
+        try check("Анимация сохраняет выбор страницы", session.currentBoard?.id == first.id && session.boardCount == 2)
+        _ = defaults.synchronize()
+        print("Boards window OK")
+    }
+
+    // Inspect native menus only inside the fixture. Cancel tracking before returning to the test.
+    private static func menuTitles(_ x: CGFloat, _ y: CGFloat, in window: NSWindow, selecting choice: String? = nil) async throws -> [String] {
+        let center = NotificationCenter.default
+        var titles: [String] = []
+        let token = center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let menu = note.object as? NSMenu else { return }
+                let timer = Timer(timeInterval: 0.06, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        titles = menu.items.map(\.title)
+                        if let choice, let index = titles.firstIndex(of: choice) {
+                            menu.performActionForItem(at: index)
+                        }
+                        menu.cancelTracking()
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .common)
+                RunLoop.main.add(timer, forMode: .eventTracking)
+            }
+        }
+        defer { center.removeObserver(token) }
+        try await click(x, y, in: window)
+        return titles
+    }
+
+    private static func checkEditorFocus(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        let grid = try Data(contentsOf: store.file)
+        func typeWithoutClick(_ title: String, _ text: () -> String?) async throws {
+            await waitForWindow { window.firstResponder is NSTextView && session.modal }
+            guard window.firstResponder is NSTextView, session.modal else { throw Issue("Не получен фокус · " + title) }
+            key(kVK_ANSI_X, "x", false)
+            await waitForWindow { text() == "x" }
+            try check("Без щелчка · " + title, text() == "x" && session.query.isEmpty)
+            key(kVK_Escape, "", false)
+            await settle()
+            try check("Esc закрыл редактор · " + title, !session.modal)
+        }
+        session.preferences.compactHeader = false
+        await settle()
+        // Open the real menu with animations enabled, then type into the newly mounted field.
+        let group = session.t(.boardNewGroup)
+        let menu = try await menuTitles(757, 39, in: window, selecting: group)
+        try check("Выбор группы в меню открывает редактор", menu.contains(group) && session.boardDraft?.action == .group)
+        try snapshot(window, "FocusGroup")
+        try await typeWithoutClick("название группы") { session.boardDraft?.name }
+        let site = session.t(.boardAddSite)
+        _ = try await menuTitles(757, 39, in: window, selecting: site)
+        try snapshot(window, "FocusWebsite")
+        try await typeWithoutClick("адрес сайта") { session.boardDraft?.address }
+        session.preferences.compactHeader = true
+        session.editBoard(.application)
+        try await typeWithoutClick("поиск приложения") { session.boardDraft?.name }
+        session.toggleWidget(.note)
+        session.editBoard(.note)
+        try await typeWithoutClick("заметка") { session.boardDraft?.name }
+        key(kVK_ANSI_N, "n", true)
+        try await typeWithoutClick("название папки") { session.draft }
+        session.begin(.namePage(0))
+        try await typeWithoutClick("название страницы") { session.draft }
+        session.preferences.showBoards = true
+        await settle()
+        session.editBoard(.page)
+        try await typeWithoutClick("название доски") { session.boardDraft?.name }
+        session.editBoard(.group)
+        try await typeWithoutClick("название группы на доске") { session.boardDraft?.name }
+        try check("Проверка ввода сохранила сетку без запусков", grid == (try? Data(contentsOf: store.file)) && requests.isEmpty)
+    }
+
+    private static func checkFolderBack(_ session: Session, _ window: LauncherWindow) async throws {
+        guard let folder = session.grid.first(where: { session.layout.titles[$0] != nil }) else {
+            throw Issue("Для проверки области возврата нужна тестовая папка")
+        }
+        let layout = try Data(contentsOf: store.file)
+        for compact in [true, false] {
+            session.preferences.compactHeader = compact
+            for hit in ["стрелка", "промежуток", "название", "отступ"] {
+                session.activate(folder)
+                await settle()
+                guard let frame = window.pointer.frames[.group(Layout.home)] else {
+                    throw Issue("Не найдена кнопка выхода из папки")
+                }
+                if hit == "стрелка" { try snapshot(window, compact ? "BackCompact" : "BackFull") }
+                let x: CGFloat
+                switch hit {
+                case "стрелка": x = frame.minX + 16
+                case "промежуток": x = frame.minX + 36
+                case "название": x = frame.maxX - 40
+                default: x = frame.maxX - 4
+                }
+                try await click(x, hit == "название" ? frame.minY + 4 : frame.midY, in: window)
+                try check("Назад · \(compact ? "компактная" : "двухстрочная") · \(hit)",
+                          frame.height >= 38 && frame.width > 84 && session.atHome && session.selection == folder)
+            }
+        }
+        session.clearSelection()
+        try check("Щелчки по названию не меняют раскладку", layout == (try? Data(contentsOf: store.file)) && requests.isEmpty)
+    }
+
+    private static func checkHome(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void,
+                                  drag: (String, Destination, CGFloat) throws -> Void) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        let grid = session.grid
+        let saved = try Data(contentsOf: store.file)
+        var websites = [URL]()
+        session.openWebsite = { websites.append($0); return true }
+        session.preferences.motion.speed = .off
+        session.preferences.desktop.accent = .lime
+        guard let photos = catalog.first(where: { $0.englishName == "Photos" }) else { throw Issue("Photos") }
+        guard let mail = catalog.first(where: { $0.englishName == "Mail" }) else { throw Issue("Mail") }
+        try check("Главная сразу доступна без досок", session.atHome && !session.preferences.showBoards && !session.hasHomeContent)
+        if !window.isKeyWindow {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            await waitForWindow { window.isKeyWindow }
+        }
+        try await checkFolderBack(session, window)
+        key(kVK_ANSI_N, "n", true)
+        try check("⌘N сохранил действие новой папки", session.editing != nil && session.boardDraft == nil)
+        key(kVK_Escape, "", false)
+        await settle()
+        let add = try await menuTitles(757, 39, in: window)
+        try check("Меню добавления на Главной открывает доступ к группам, виджетам и ссылкам",
+                  [Phrase.boardNewGroup, .boardWidgets, .boardAddSite].allSatisfy { add.contains(session.t($0)) })
+        session.toggleWidget(.clock)
+        await settle()
+        try snapshot(window, "HomeClock")
+        session.toggleWidget(.week)
+        session.toggleWidget(.note)
+        await settle()
+        try await click(756, 180, in: window)
+        try check("Виджет на Главной открыл заметку", session.boardDraft?.action == .note && session.atHome)
+        session.boardDraft?.name = "Выбрать обложку для альбома"
+        key(kVK_Return, "\r", true)
+        try check("Заметка сохранена на Главной", session.homePage?.note == "Выбрать обложку для альбома")
+        session.editBoard(.group)
+        session.boardDraft?.name = "Студия"
+        key(kVK_Return, "\r", false)
+        guard let group = session.homePage?.groups.first?.id else { throw Issue("Нет группы") }
+        await settle()
+        try snapshot(window, "HomeEmptyGroup")
+        try check("Пустая группа доступна как цель перетаскивания", window.pointer.frames[.homeGroup(group)] != nil)
+        try drag(photos.id, .homeGroup(group), 0.5)
+        await settle()
+        try check("Перенос из сетки сохраняет исходный значок", session.homePage?.shortcuts.count == 1 && session.grid == grid)
+        session.editBoard(.website, group: group)
+        session.boardDraft?.address = "https://unsplash.com/"
+        session.boardDraft?.name = "Unsplash"
+        session.saveBoardEditor()
+        let url = URL(string: "https://unsplash.com/")!
+        for name in ["Freeform", "Preview", "QuickTime Player"] {
+            guard let app = catalog.first(where: { $0.englishName == name }) else { throw Issue(name) }
+            session.addHomeShortcut(app, group: group)
+        }
+        session.clearSelection()
+        await settle()
+        try snapshot(window, "HomeWidgets")
+        try check("Часть сетки видна под группой и не перехватывает панель",
+                  window.pointer.frames[.center(mail.id)] != nil &&
+                  window.pointer.frames[.center(mail.id)]!.minY > window.pointer.frames[.homeGroup(group)]!.maxY)
+        key(kVK_RightArrow, "", false)
+        key(kVK_RightArrow, "", false)
+        key(kVK_Return, "\r", false)
+        try check("Return на домашней ссылке открывает один адрес", websites == [url] && requests.isEmpty && !window.isVisible)
+        delegate.show()
+        await settle()
+        key(kVK_RightArrow, "", false)
+        key(kVK_DownArrow, "", false)
+        for _ in 1..<session.rows { key(kVK_DownArrow, "", false) }
+        await settle()
+        try snapshot(window, "HomeScrolled")
+        guard let focused = session.selection else { throw Issue("Не выбран значок сетки") }
+        try check("При навигации видна последняя строка сетки", focused == grid[session.columns * (session.rows - 1)] &&
+                  (window.pointer.frames[.center(focused)]?.height ?? 0) > 60)
+        key(kVK_PageDown, "", false)
+        await settle()
+        try check("Вторая страница без лишних виджетов", session.page == 1 && !session.hasHomeContent &&
+                  window.pointer.frames[.homeGroup(group)] == nil)
+        session.toggleWidget(.week)
+        await settle()
+        try snapshot(window, "HomeWeek")
+        session.toggleWidget(.week)
+        session.toggleWidget(.note)
+        session.editBoard(.note)
+        session.boardDraft?.name = "Утвердить макеты лендинга, сверить тексты для мобильной версии и отправить обложку в печать."
+        session.saveBoardEditor()
+        await settle()
+        try snapshot(window, "HomeNote")
+        key(kVK_PageUp, "", false)
+        await settle()
+        try check("Первая страница вернула полный набор", session.page == 0 && session.homePage?.widgets.count == 3)
+        session.query = "unsplash"
+        await settle()
+        try snapshot(window, "HomeSearch")
+        key(kVK_Return, "\r", true)
+        await settle()
+        try check("Из поиска можно попасть прямо в группу на Главной", session.atHome && session.boardCursor != nil)
+        session.preferences.popularityDays = 7
+        session.activate(mail.id)
+        delegate.show()
+        await settle()
+        try check("После одного запуска приложение первое и не вытесняет группы", session.grid.first == mail.id &&
+                  session.homePage?.shortcuts.count == 5 && session.launchCount(mail.id) == 1 && requests == [mail.url])
+        session.preferences.language = .en
+        session.preferences.theme = .light
+        session.preferences.compactHeader = true
+        await settle()
+        try snapshot(window, "HomeWidgetsLight")
+        try check("Перевод интерфейса сохраняет данные группы и заметки", session.groupTitle(session.homePage!.groups[0]) == "Студия" &&
+                  session.homePage?.note == "Выбрать обложку для альбома")
+        session.preferences.compactHeader = false
+        session.preferences.language = .ru
+        session.preferences.theme = .dark
+        session.pane = .gridOptions
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "HomeOrder")
+        let periods = try await menuTitles(630, 385, in: window,
+                                           selecting: session.t(.popularityOption, "14"))
+        try check("Порядок на Главной предлагает ручной режим и три периода",
+                  periods.contains(session.t(.popularityManual)) && [7, 14, 30].allSatisfy {
+                      periods.contains(session.t(.popularityOption, String($0)))
+                  })
+        try check("Выбор периода в меню меняет окно без сброса частоты",
+                  session.preferences.popularityDays == 14 && session.launchCount(mail.id) == 1)
+        session.toggleSettings()
+        session.preferences.hideHomeExtras = true
+        await settle()
+        try snapshot(window, "HomePopular")
+        session.preferences.popularityDays = 0
+        await settle()
+        try check("Обычная Главная восстанавливается без перезаписи сетки",
+                  !session.hasHomeContent && session.grid == grid && saved == (try? Data(contentsOf: store.file)))
+
+        // The website uses a localized sample, never the active user's own apps or text.
+        session.preferences.hideHomeExtras = false
+        session.preferences.theme = .light
+        await settle()
+        try snapshot(window, "HomeSiteRU")
+        session.preferences.language = .en
+        session.editBoard(.group, target: group)
+        session.boardDraft?.name = "Studio"
+        session.saveBoardEditor()
+        session.editBoard(.note)
+        session.boardDraft?.name = "Pick the album artwork"
+        session.saveBoardEditor()
+        session.clearSelection()
+        await settle()
+        try check("Для сайта готова английская тестовая Главная", session.homePage?.note == "Pick the album artwork" &&
+                  session.homePage?.groups.first?.name == "Studio" && session.homePage?.shortcuts.count == 5)
+        try snapshot(window, "HomeSiteEN")
+        session.preferences.popularityDays = 7
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "HomeSiteOrderEN")
+    }
+
+    // Send the same open-application request as an “Open application” key, to the fixture only.
+    private static func checkReopen(_ delegate: AppDelegate) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        let before = try Data(contentsOf: store.file)
+        guard Bundle.main.bundleIdentifier == "local.projectresume.launcher.windowtests" else {
+            throw Issue("Для проверки нужна изолированная сборка")
+        }
+        func request(visible: Bool, copy: URL? = nil) async throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            process.arguments = copy.map { ["-n", "-W", $0.path, "--args", "--relay-check"] } ?? [Bundle.main.bundlePath]
+            try process.run()
+            for _ in 0..<45 {
+                try await Task.sleep(nanoseconds: 50_000_000)
+                if !process.isRunning && window.isVisible == visible && (!visible || window.isKeyWindow) { break }
+            }
+            await settle()
+            let via = copy == nil ? "Повторный open" : "Вторая копия"
+            try check(visible ? via + " показывает одно окно" : via + " прячет окно и оставляет процесс",
+                      !process.isRunning && process.terminationStatus == 0 &&
+                      window.isVisible == visible && (!visible || window.isKeyWindow) &&
+                      NSApp.windows.filter { $0 is LauncherWindow }.count == 1 && window === delegate.window)
+        }
+        try check("Холодный запуск открыл Apsio", window.isVisible)
+        if !window.isKeyWindow || !NSApp.isActive {
+            try await request(visible: true)
+            try check("Фоновое окно возвращается на передний план", window.isKeyWindow && NSApp.isActive)
+        }
+        try await request(visible: false)
+        try await request(visible: true)
+        NSApp.hide(nil)
+        await settle()
+        try check("Приложение скрыто через macOS", NSApp.isHidden)
+        try await request(visible: true)
+        try check("Скрытое через macOS приложение снова видно", !NSApp.isHidden && window.isVisible)
+        session.begin(.create(parent: Layout.home, items: []))
+        session.draft = "Черновик"
+        try await request(visible: false)
+        try await request(visible: true)
+        try check("Черновик пережил повторный запуск", session.editing != nil && session.draft == "Черновик")
+        session.cancel()
+        session.preferences.desktop.icons = .dockAndMenu
+        await settle()
+        try await request(visible: false)
+        try await request(visible: true)
+        window.miniaturize(nil)
+        await settle()
+        try await request(visible: true)
+        try check("Свёрнутое окно разворачивается", !window.isMiniaturized)
+        session.preferences.desktop.icons = .invisible
+        await settle()
+        window.performClose(nil)
+        await settle()
+        try await request(visible: true)
+        try await request(visible: false)
+        try await request(visible: true)
+        let alternate = store.directory.appendingPathComponent("OtherLocation.app", isDirectory: true)
+        try FileManager.default.copyItem(at: Bundle.main.bundleURL, to: alternate)
+        try await request(visible: false, copy: alternate)
+        try await request(visible: true, copy: alternate)
+        let copies = NSRunningApplication.runningApplications(withBundleIdentifier: "local.projectresume.launcher.windowtests")
+        try check("Два пути оставляют только исходный процесс", copies.count == 1 &&
+                  copies.first?.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+        try check("Раскладка сохранена и других запусков нет", requests.isEmpty && before == (try? Data(contentsOf: store.file)))
+    }
+
     static func run(_ delegate: AppDelegate) async {
         if arguments.contains("--manual-settings") { return }
         let session = delegate.session!
@@ -423,6 +1029,31 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--editor-focus") {
+                try await checkEditorFocus(delegate, key: { key($0, $1, command: $2) })
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Focus OK")
+                exit(0)
+            }
+            if arguments.contains("--home-window") {
+                try await checkHome(delegate, key: { key($0, $1, command: $2) }, drag: drag)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Home OK")
+                exit(0)
+            }
+            if arguments.contains("--reopen-check") {
+                try await checkReopen(delegate)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Reopen OK")
+                exit(0)
+            }
+            if arguments.contains("--board-window") {
+                try await boardWindow(delegate, key: { key($0, $1, command: $2) })
+                exit(0)
+            }
             if arguments.contains("--folder-icons") {
                 try await folderIcons(session, window)
                 try FileManager.default.removeItem(at: store.directory)
@@ -767,6 +1398,7 @@ enum WindowTests {
             session.hide()
             delegate.show()
             await settle()
+            await waitForWindow { window.isKeyWindow && window.alphaValue == 1 }
             try check("Повторный показ во время анимации оставляет одно рабочее окно",
                       window.isKeyWindow && window.alphaValue == 1 &&
                       NSApp.windows.filter { $0 is LauncherWindow && $0.isVisible }.count == 1)
@@ -879,7 +1511,9 @@ enum WindowTests {
             }
             key(kVK_ANSI_N, "n", command: true)
             await settle()
-            try check("⌘N открыл создание папки", session.editing != nil && window.firstResponder is NSTextView)
+            await waitForWindow { session.editing != nil && window.firstResponder is NSTextView }
+            try check("⌘N открыл создание папки", session.editing != nil)
+            try check("Имя новой папки сразу принимает ввод", window.firstResponder is NSTextView)
             try snapshot(window, "Create")
             key(kVK_Escape, "\u{1b}")
             try check("Esc отменил создание", session.editing == nil)
@@ -995,6 +1629,8 @@ enum WindowTests {
             print("Window OK")
         } catch {
             print("Window ERROR — \(error.localizedDescription)")
+            print("active", NSApp.isActive, "key", window.isKeyWindow, "visible", window.isVisible,
+                  "alpha", window.alphaValue, "editor", session.editing != nil, "input", window.firstResponder is NSTextView)
             status = 1
         }
         if status != 0 {
@@ -1012,7 +1648,7 @@ private final class ImageDrop: NSObject, NSDraggingInfo {
     let draggingPasteboard = NSPasteboard.withUniqueName()
     let draggingSourceOperationMask = NSDragOperation.copy
     let draggingSequenceNumber = 581
-    let draggingLocation = NSPoint(x: 456, y: 638 - 371)
+    var draggingLocation = NSPoint(x: 456, y: 638 - 371)
     var draggedImageLocation: NSPoint { draggingLocation }
     nonisolated var draggedImage: NSImage? { nil }
     var draggingSource: Any? { nil }
@@ -1035,9 +1671,13 @@ private final class ImageDrop: NSObject, NSDraggingInfo {
     }
 
     func send(_ file: URL, to window: NSWindow) throws {
+        try send(Data(file.absoluteString.utf8), kind: file.isFileURL ? .fileURL : .URL, to: window)
+    }
+
+    func send(_ data: Data, kind: NSPasteboard.PasteboardType, to window: NSWindow) throws {
         draggingDestinationWindow = window
-        draggingPasteboard.declareTypes([.fileURL], owner: nil)
-        guard draggingPasteboard.setData(Data(file.absoluteString.utf8), forType: .fileURL),
+        draggingPasteboard.declareTypes([kind], owner: nil)
+        guard draggingPasteboard.setData(data, forType: kind),
               let view = window.contentView else {
             throw Issue("Не удалось создать тестовый перенос")
         }
@@ -1047,8 +1687,8 @@ private final class ImageDrop: NSObject, NSDraggingInfo {
             let candidates = node.subviews.reversed().flatMap(destinations)
             return node.registeredDraggedTypes.isEmpty ? candidates : candidates + [node]
         }
-        // Only address the editor, never a document receiver on a background tile.
-        let targets = destinations(view).filter { $0.bounds.width > 350 }
+        // A board shortcut can target an individual tile. File drops belong only to the editor.
+        let targets = destinations(view).filter { kind.rawValue == "local.projectresume.board-shortcut" || $0.bounds.width > 350 }
         for target in targets {
             let accepted = target.draggingEntered(self)
             if accepted.isEmpty {

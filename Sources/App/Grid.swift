@@ -8,9 +8,11 @@ private struct TileFrames: PreferenceKey {
 }
 
 extension View {
-    func gridTarget(_ target: Destination) -> some View {
+    func gridTarget(_ target: Destination, within viewport: CGRect? = nil) -> some View {
         background(GeometryReader { proxy in
-            Color.clear.preference(key: TileFrames.self, value: [target: proxy.frame(in: .named("ApsioGrid"))])
+            let frame = proxy.frame(in: .named("ApsioGrid"))
+            let visible = viewport.map(frame.intersection) ?? frame
+            Color.clear.preference(key: TileFrames.self, value: visible.isEmpty ? [:] : [target: visible])
         })
     }
 
@@ -38,6 +40,8 @@ final class GridPointer: ObservableObject {
         guard !session.readOnly else { return nil }
         for (target, frame) in frames where frame.contains(point) {
             switch target {
+            case .homeGroup:
+                return session.atHome && session.apps[item] != nil && session.marked.isEmpty ? target : nil
             case .slot: return session.canArrange ? target : nil
             case .center(let other):
                 guard item != other, !session.marked.contains(item) || !session.marked.contains(other) else { return nil }
@@ -65,7 +69,9 @@ final class GridPointer: ObservableObject {
         let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
         if event.type == .leftMouseDown {
             guard !event.modifierFlags.contains(.control), !session.modal,
-                  let id = session.grid.first(where: { frames[.center($0)]?.contains(p) == true }) else { return false }
+                  !session.onBoard,
+                  let id = session.grid.first(where: { frames[.center($0)]?.contains(p) == true }),
+                  session.website(id) == nil else { return false }
             press = (id, p, event.modifierFlags)
             return true
         }
@@ -123,6 +129,7 @@ struct DragPreview: View {
 
 struct ApplicationGrid: View {
     @ObservedObject var session: Session
+    var viewport: CGRect? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Page: Equatable {
@@ -192,9 +199,11 @@ struct ApplicationGrid: View {
             let item = page.items.indices.contains(index) ? page.items[index] : ""
             let target: Destination = item.isEmpty || Layout.isGap(item)
                 ? .slot(page.number * session.pageSize + index) : .center(item)
-            targets[target] = CGRect(x: bounds.minX + CGFloat(index % session.columns) * width,
-                                     y: bounds.minY + CGFloat(index / session.columns) * height,
-                                     width: width, height: height)
+            let frame = CGRect(x: bounds.minX + CGFloat(index % session.columns) * width,
+                               y: bounds.minY + CGFloat(index / session.columns) * height,
+                               width: width, height: height)
+            let visible = viewport.map(frame.intersection) ?? frame
+            if !visible.isEmpty { targets[target] = visible }
         }
         return targets
     }
@@ -406,7 +415,14 @@ private struct IconTile: View, Equatable {
             }
         }
         .contextMenu {
-            if !blank { actions }
+            if let match = session.website(id) {
+                Button(session.t(.open)) { session.activate(id) }
+                Button(session.t(session.locateTitle(id))) { session.locate(id) }
+                Button(session.t(.copy)) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(match.site.address, forType: .string)
+                }
+            } else if !blank { actions }
             else if session.canArrange && !id.isEmpty {
                 Button(session.t(.removeGap)) { session.removeSpace(id) }
                 Button(session.t(.compact)) { session.pack() }
@@ -414,11 +430,13 @@ private struct IconTile: View, Equatable {
         }
         .dropDestination(for: URL.self) { urls, _ in
             session.documents(urls, to: id)
-        } isTargeted: { hit in documentTarget = hit && !blank && !folder && !session.modal ? id : nil }
+        } isTargeted: { hit in documentTarget = hit && session.apps[id] != nil && !session.modal ? id : nil }
     }
 
     @ViewBuilder private var symbol: some View {
-        if let app = session.apps[id] {
+        if let match = session.website(id) {
+            WebsiteBadge(site: match.site, tint: session.tint, side: size * 0.81)
+        } else if let app = session.apps[id] {
             Image(nsImage: Icons.image(app)).resizable().interpolation(.high).scaledToFit()
         } else {
             FolderBadge(session: session, style: style,
@@ -435,12 +453,20 @@ private struct IconTile: View, Equatable {
         if !session.readOnly {
             if !folder {
                 Button(session.t(session.favoriteIDs.contains(id) ? .unfavorite : .favorite)) { session.pin(id) }
+                if session.atHome, session.canEditSurface, let app = session.apps[id] {
+                    HomeShortcutMenu(session: session, app: app)
+                }
+                if session.canEditBoards, let app = session.apps[id] {
+                    BoardDestinationMenu(session: session, action: .add(app))
+                }
             }
             Button(session.t(marked ? .clearMarks : .select)) {
                 if session.marked.contains(id) { session.clearSelection() } else { session.mark(id) }
             }
             Divider()
-            Button(session.t(.homeFirst)) { session.move(id, into: Layout.home, at: .first) }
+            if !session.preferences.rankByLaunches {
+                Button(session.t(.homeFirst)) { session.move(id, into: Layout.home, at: .first) }
+            }
             if parent != Layout.home {
                 Button(session.t(.toHome)) { session.move(id, into: Layout.home) }
             }

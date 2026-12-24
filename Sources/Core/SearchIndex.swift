@@ -2,7 +2,7 @@ import Foundation
 
 /// Search keys are independent of the layout. Moving an icon never reindexes the catalog.
 struct SearchIndex {
-    private struct Key {
+    fileprivate struct Key {
         let original: String
         let folded: String
 
@@ -25,7 +25,7 @@ struct SearchIndex {
         }
     }
 
-    private enum Rank: Int { case miss, partial, prefix, exact }
+    fileprivate enum Rank: Int { case miss, partial, prefix, exact }
 
     private struct Entry {
         let id: String
@@ -66,11 +66,25 @@ struct SearchIndex {
         }
     }
 
+    /// Index visible Home and board links once, outside the per-keystroke search path.
+    struct Website {
+        let id: String
+        fileprivate let title: Key
+        fileprivate let host: Key
+
+        init(id: String, title: String, host: String) {
+            self.id = id
+            self.title = Key(title)
+            self.host = Key(host)
+        }
+    }
+
     private let entries: [Entry]
 
     init(_ apps: [Installed]) { entries = apps.map(Entry.init) }
 
-    func results(for text: String, folders: [String], label: (String) -> String) -> [String] {
+    func results(for text: String, folders: [String], label: (String) -> String,
+                 websites: [Website] = []) -> [String] {
         let term = Key(text)
         let alias = text.replacingOccurrences(of: "colour", with: "color", options: .caseInsensitive)
         let english = alias == text ? term : Key(alias)
@@ -88,6 +102,11 @@ struct SearchIndex {
             add(entry.id, entry.rank(term, english: english, identifier: identifier))
         }
         for id in folders { add(id, Key(label(id)).rank(term, prefix: true)) }
+        for site in websites {
+            let name = site.title.rank(term, prefix: true)
+            let host = site.host.rank(term, prefix: true)
+            add(site.id, name.rawValue >= host.rawValue ? name : host)
+        }
         exact.append(contentsOf: prefix)
         exact.append(contentsOf: partial)
         return exact

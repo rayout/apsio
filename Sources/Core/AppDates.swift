@@ -6,6 +6,7 @@ struct AppDates {
     private struct Entry: Codable {
         let added: Date?
         var opened: Date?
+        var launches: [Date]?
     }
 
     private let file: URL
@@ -27,7 +28,7 @@ struct AppDates {
     }
 
     mutating func observe(_ apps: [Installed], now: Date) {
-        var changed = !hasBaseline
+        var changed = pruneLaunches(at: now) || !hasBaseline
         for app in apps where entries[app.bundle] == nil {
             let date: Date?
             if app.url.path.hasPrefix("/System/") || app.bundle == "com.apple.Safari" {
@@ -44,9 +45,40 @@ struct AppDates {
         if changed { save() }
     }
 
-    mutating func opened(_ app: Installed, at date: Date) {
+    mutating func opened(_ app: Installed, at date: Date, count: Bool = false) {
         entries[app.bundle]?.opened = date
+        if count && !app.bundle.isEmpty {
+            if entries[app.bundle]?.launches == nil { entries[app.bundle]?.launches = [] }
+            entries[app.bundle]?.launches?.append(date)
+        }
+        _ = pruneLaunches(at: date)
         save()
+    }
+
+    // Keep an exact rolling window. The separate last-used value supports Rarely Used
+    // but neither it nor Spotlight metadata can reconstruct a launch count.
+    private mutating func pruneLaunches(at now: Date) -> Bool {
+        let oldest = now.addingTimeInterval(-30 * 86_400)
+        var changed = false
+        for (bundle, entry) in entries {
+            guard let dates = entry.launches, dates.contains(where: { $0 <= oldest || $0 > now }) else { continue }
+            let kept = dates.filter { $0 > oldest && $0 <= now }
+            entries[bundle]?.launches = kept.isEmpty ? nil : kept
+            changed = true
+        }
+        return changed
+    }
+
+    func counts(days: Int, now: Date) -> [String: Int] {
+        guard Preferences.popularityPeriods.contains(days) else { return [:] }
+        let start = now.addingTimeInterval(-Double(days) * 86_400)
+        return entries.compactMapValues { entry -> Int? in
+            guard let dates = entry.launches else { return nil }
+            let hits = dates.reduce(into: 0) { n, date in
+                if date > start && date <= now { n += 1 }
+            }
+            return hits > 0 ? hits : nil
+        }
     }
 
     func added(_ app: Installed) -> Date? { entries[app.bundle]?.added }

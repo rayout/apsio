@@ -275,7 +275,7 @@ struct SettingsView: View {
     }
 
     private var grid: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 8) {
             HStack {
                 rowTitle(.columns, "rectangle.split.3x1")
                 Spacer()
@@ -322,6 +322,31 @@ struct SettingsView: View {
                 Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)
                     .toggleStyle(.switch).labelsHidden()
             }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    rowTitle(.homeOrder, "arrow.up.arrow.down")
+                    Spacer()
+                    PopularityMenu(session: session)
+                        .frame(width: 190, alignment: .trailing)
+                }
+                Text(session.t(.popularitySource))
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true).padding(.leading, 28)
+            }
+            .help(session.t(.popularityHint))
+            divider
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    rowTitle(.boardsToggle, "rectangle.3.group")
+                    Text(session.t(.boardsHint)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true).padding(.leading, 28)
+                }
+                Spacer(minLength: 0)
+                Toggle(session.t(.boardsToggle), isOn: $session.preferences.showBoards)
+                    .toggleStyle(.switch).labelsHidden()
+                    .accessibilityLabel(session.t(.boardsToggle))
+                    .accessibilityHint(session.t(.boardsHint))
+            }
         }
     }
 
@@ -364,6 +389,22 @@ private extension MotionEffect {
         case .folders: return "folder"
         case .panels: return "slider.horizontal.3"
         }
+    }
+}
+
+struct PopularityMenu: View {
+    @ObservedObject var session: Session
+
+    var body: some View {
+        Picker(session.t(.homeOrder), selection: $session.preferences.popularityDays) {
+            Text(session.t(.popularityManual)).tag(0)
+            ForEach(Preferences.popularityPeriods, id: \.self) { days in
+                Text(session.t(.popularityOption, String(days))).tag(days)
+            }
+        }
+        .labelsHidden()
+        .accessibilityLabel(session.t(.homeOrder))
+        .accessibilityHint(session.t(.popularityHint))
     }
 }
 

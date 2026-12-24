@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 enum Destination: Hashable {
-    case before(String), after(String), center(String), group(String), page(Int), pageArrow(Int), slot(Int)
+    case before(String), after(String), center(String), group(String), page(Int), pageArrow(Int), slot(Int), homeGroup(UUID)
 }
 
 enum FolderAction: Equatable {
@@ -17,12 +17,19 @@ final class Session: ObservableObject {
     static let all = "all"
     static let recent = "recent"
     static let suggestions = "suggestions"
+    static let boards = "boards"
+    @Published var boardState: BoardState?
+    @Published var homeState: BoardState?
+    @Published var boardDraft: BoardDraft?
+    @Published var boardCursor: UUID?
+    @Published var boardIssue: Phrase?
+    var openWebsite: (URL) -> Bool = { _ in false }
     var columns: Int { preferences.desktop.columns }
     var rows: Int { preferences.desktop.rows }
     var pageSize: Int { columns * rows }
     var readOnly: Bool { locked || preferences.desktop.locked }
     var atHome: Bool { !searching && group == Layout.home }
-    var catalogView: Bool { group == Self.all || group == Self.recent || group == Self.suggestions }
+    var catalogView: Bool { group == Self.all || group == Self.recent || group == Self.suggestions || group == Self.boards }
     var rareSection: Bool { group == Layout.rare || group == Self.suggestions }
     private var counts: [String: Int] = [:]
     var manualCount: Int { counts[Layout.rare] ?? 0 }
@@ -59,6 +66,7 @@ final class Session: ObservableObject {
         didSet {
             guard query != oldValue else { return }
             if !marked.isEmpty { marked = [] }
+            if boardCursor != nil { boardCursor = nil }
             if !searching { previousPage = page }
             updateSearchResults()
             let nextPage = searching ? 0 : min(previousPage, pageCount - 1)
@@ -71,8 +79,23 @@ final class Session: ObservableObject {
     @Published var decoration = FolderStyle()
     @Published private(set) var importingPicture: Task<Void, Never>?
     @Published private(set) var marked: Set<String> = []
-    private var previous: [Layout] = []
-    private var following: [Layout] = []
+    private enum Edit {
+        case grid(Layout)
+        case home(BoardBook, Int)
+        var isHome: Bool { if case .home = self { return true }; return false }
+    }
+    private var previous: [Edit] = []
+    private var following: [Edit] = []
+
+    private func remember(_ edit: Edit) {
+        previous.append(edit)
+        if previous.count > 30 { previous.removeFirst() }
+        following.removeAll()
+    }
+
+    func recordHome(_ book: BoardBook) {
+        remember(.home(book, page))
+    }
     @Published var loginEnabled = false
     @Published var loginMessage: Phrase?
     @Published var recording = false
@@ -86,17 +109,47 @@ final class Session: ObservableObject {
     var applyShortcut: (KeyBinding, Bool) -> Phrase? = { _, _ in nil }
     var backupAction: (Bool) -> Void = { _ in }
     var openDocuments: ([URL], Installed, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
-    var canUndo: Bool { !readOnly && !previous.isEmpty }
-    var canRedo: Bool { !readOnly && !following.isEmpty }
+    var canUndo: Bool { !readOnly && (onBoard ? boardState?.past.isEmpty == false : !previous.isEmpty) }
+    var canRedo: Bool { !readOnly && (onBoard ? boardState?.future.isEmpty == false : !following.isEmpty) }
     var orderedSelection: [String] { marked.isEmpty ? [] : items.filter(marked.contains) }
     var shortcutName: String { preferences.desktop.hotkey.display(strings) }
     private var dates: AppDates
+    private var popularityCounts: [String: Int] = [:]
+    private var rankedHome: [String]?
+    var homeSorted: Bool { atHome && preferences.rankByLaunches }
+
+    // Only the app slots change. Manual positions, gaps, folders and their contents
+    // remain in Layout, so switching back never needs to restore a backup.
+    func updatePopularity(now: Date = Date()) {
+        guard preferences.rankByLaunches else {
+            if rankedHome != nil { rankedHome = nil; popularityCounts = [:]; contentVersion &+= 1 }
+            return
+        }
+        let counts = dates.counts(days: preferences.popularityDays, now: now)
+        guard rankedHome == nil || counts != popularityCounts else { return }
+        let home = children(Layout.home)
+        let candidates = home.compactMap { id -> (String, Int)? in
+            guard let app = apps[id] else { return nil }
+            return (id, counts[app.bundle] ?? 0)
+        }
+        var order = candidates.sorted { $0.1 > $1.1 }.makeIterator()
+        rankedHome = home.map { id in apps[id] == nil ? id : (order.next()?.0 ?? id) }
+        popularityCounts = counts
+        contentVersion &+= 1
+    }
+
+    func launchCount(_ id: String) -> Int {
+        guard let app = apps[id] else { return 0 }
+        return popularityCounts[app.bundle] ?? 0
+    }
     var runningBundles: () -> Set<String> = { [] }
     @Published private(set) var recentIDs: [String] = []
     @Published private(set) var suggestedIDs: [String] = []
 
     private func rebuildSections() {
-        let lists = dates.sections(sorted, layout: layout, preferences: preferences, now: Date())
+        let now = Date()
+        updatePopularity(now: now)
+        let lists = dates.sections(sorted, layout: layout, preferences: preferences, now: now)
         let running = lists.suggestions.isEmpty ? [] : runningBundles()
         let candidates = lists.suggestions.filter { id in
             guard let app = apps[id] else { return false }
@@ -107,7 +160,7 @@ final class Session: ObservableObject {
     }
 
     private func didOpen(_ app: Installed) {
-        dates.opened(app, at: Date())
+        dates.opened(app, at: Date(), count: preferences.rankByLaunches)
         rebuildSections()
         hide()
         reset()
@@ -116,6 +169,8 @@ final class Session: ObservableObject {
     func dateLabel(_ id: String) -> String? {
         guard !searching, let app = apps[id] else { return nil }
         switch group {
+        case Layout.home where preferences.rankByLaunches && launchCount(id) > 0:
+            return t(.popularityCount, String(launchCount(id)))
         case Self.suggestions: return dates.lastUse(app).map { $0.formatted(dateStyle) }
         case Self.recent: return dates.added(app).map { $0.formatted(dateStyle) }
         default: return nil
@@ -148,6 +203,35 @@ final class Session: ObservableObject {
         didSet {
             guard preferences != oldValue else { return }
             contentVersion &+= 1
+            if preferences.hideHomeExtras != oldValue.hideHomeExtras {
+                if preferences.hideHomeExtras {
+                    homeState = nil
+                    previous.removeAll(where: \.isHome)
+                    following.removeAll(where: \.isHome)
+                    if group == Layout.home { boardCursor = nil; boardIssue = nil }
+                    boardSearchChanged()
+                } else {
+                    loadHome()
+                }
+                page = min(page, pageCount - 1)
+            }
+            if preferences.showBoards != oldValue.showBoards {
+                if preferences.showBoards {
+                    loadBoards()
+                    go(Self.boards)
+                } else {
+                    cancelBoardEditor()
+                    if group == Self.boards { go(Layout.home) }
+                    boardState = nil
+                    boardCursor = nil
+                    boardIssue = nil
+                    boardSearchChanged()
+                }
+            }
+            if preferences.popularityDays != oldValue.popularityDays {
+                updatePopularity()
+                if atHome { page = 0; clearSelection() }
+            }
             if preferences.recentDays != oldValue.recentDays || preferences.rareDays != oldValue.rareDays {
                 rebuildSections()
                 if !searching && (group == Self.recent || group == Self.suggestions) {
@@ -175,7 +259,7 @@ final class Session: ObservableObject {
     private(set) var strings: Strings
     var preferencesChanged: (Preferences, Preferences) -> Void = { _, _ in }
     var changeShortcut: (Bool) -> Void = { _ in }
-    var modal: Bool { showingSettings || editing != nil }
+    var modal: Bool { showingSettings || editing != nil || boardDraft != nil }
 
     func t(_ key: Phrase, _ value: String = "") -> String { strings.text(key, value) }
 
@@ -204,7 +288,7 @@ final class Session: ObservableObject {
     }
 
     func toggleSettings() {
-        guard editing == nil else { return }
+        guard editing == nil, boardDraft == nil else { return }
         showingSettings.toggle()
         if pane == .dockApps { pane = .general }
         recording = false
@@ -228,10 +312,16 @@ final class Session: ObservableObject {
         dates = AppDates(store: store)
         self.open = open
         load(catalog)
+        if !preferences.hideHomeExtras { loadHome() }
+        if preferences.showBoards { loadBoards() }
+    }
+
+    var searchPrompt: Phrase {
+        preferences.showBoards || homeState?.sites.isEmpty == false ? .boardSearch : .search
     }
 
     private(set) var searching = false
-    var canArrange: Bool { !readOnly && !searching && !catalogView }
+    var canArrange: Bool { !readOnly && !searching && !catalogView && !homeSorted }
     var section: String { group == Self.suggestions ? Layout.rare : (path(to: group).first ?? Layout.home) }
 
     // Only the validated layout is persisted. Reuse its presentation data across keystrokes,
@@ -257,6 +347,7 @@ final class Session: ObservableObject {
         favoriteIDs = (layout.favorites ?? []).filter { apps[$0] != nil }
         lastNamedPage = layout.pages?.keys.max() ?? 0
         guard rebuildTree else { return }
+        rankedHome = nil
         cachedFolders = nil
         parents.removeAll(keepingCapacity: true)
         parents.reserveCapacity(layout.identifiers.count + layout.titles.count)
@@ -300,25 +391,46 @@ final class Session: ObservableObject {
         guard searching else { searchResults = []; return }
         let index = searchIndex ?? SearchIndex(sorted)
         searchIndex = index
-        searchResults = index.results(for: term, folders: folders, label: label)
+        let sites = (homeState?.searchKeys ?? []) + (boardState?.searchKeys ?? [])
+        searchResults = index.results(for: term, folders: folders, label: label, websites: sites)
+    }
+
+    func boardSearchChanged() {
+        contentVersion &+= 1
+        guard searching else { return }
+        updateSearchResults()
+        page = min(page, pageCount - 1)
+        if selection.map({ !grid.contains($0) }) ?? true { selection = grid.first }
     }
 
     var items: [String] {
         if searching { return searchResults }
+        if group == Layout.home, let rankedHome { return rankedHome }
         if group == Self.all { return allIDs }
         if group == Self.recent { return recentIDs }
         if group == Self.suggestions { return suggestedIDs }
         return children(group)
     }
-    var pageCount: Int { max(1 + maxNamedPage, (items.count + pageSize - 1) / pageSize) }
+    var pageCount: Int {
+        let last = atHome ? max(maxNamedPage, homeState?.lastHomePage ?? 0) : 0
+        return max(1 + last, (items.count + pageSize - 1) / pageSize)
+    }
     var grid: [String] { Array(items.dropFirst(page * pageSize).prefix(pageSize)) }
 
     func children(_ id: String) -> [String] {
         visible[id] ?? []
     }
 
-    func label(_ id: String) -> String { apps[id]?.name ?? layout.title(id, strings: strings) }
-    func pathTitle(_ id: String) -> String { path(to: id).map(label).joined(separator: "  ›  ") }
+    func label(_ id: String) -> String {
+        apps[id]?.name ?? website(id)?.site.name ?? layout.title(id, strings: strings)
+    }
+    func pathTitle(_ id: String) -> String {
+        if let match = website(id) {
+            let name = match.homePage.map { layout.pages?[$0] ?? t(.page, String($0 + 1)) } ?? boardTitle(match.page)
+            return name + "  ›  " + match.site.name
+        }
+        return path(to: id).map(label).joined(separator: "  ›  ")
+    }
 
     private func localizeCatalog(_ catalog: [Installed]) {
         setCatalog(Catalog.localized(catalog, for: strings.language))
@@ -418,15 +530,21 @@ final class Session: ObservableObject {
     func reset(checkForUpdates: Bool = false) {
         presentation += 1
         cancel()
-        go(Layout.home)
+        if let start = boardState?.book.start {
+            go(Self.boards)
+            selectBoard(start)
+        } else { go(Layout.home) }
         if checkForUpdates { refreshIfNeeded() }
     }
 
     func go(_ destination: String) {
         guard [Self.all, Self.recent, Self.suggestions].contains(destination) ||
-              layout.contents[destination] != nil else { return }
+              (destination == Self.boards && preferences.showBoards) || layout.contents[destination] != nil else { return }
+        if boardCursor != nil { boardCursor = nil }
+        if boardIssue != nil { boardIssue = nil }
         if !marked.isEmpty { marked = [] }
         if !query.isEmpty { query = "" }
+        if destination == Layout.home && preferences.rankByLaunches { updatePopularity() }
         if destination == Self.suggestions || destination == Self.recent { rebuildSections() }
         if group != destination { group = destination }
         if page != 0 { page = 0 }
@@ -436,13 +554,15 @@ final class Session: ObservableObject {
     }
 
     func showPage(_ number: Int) {
+        if onBoard { showBoard(number); return }
         guard (0..<pageCount).contains(number) else { return }
-        if page != number { page = number }
+        if page != number { page = number; boardCursor = nil; boardIssue = nil }
         selection = nil
     }
 
     func back() {
         if showingSettings { toggleSettings() }
+        else if boardDraft != nil { cancelBoardEditor() }
         else if editing != nil { cancel() }
         else if !marked.isEmpty { clearSelection() }
         else if !query.isEmpty { query = "" }
@@ -455,14 +575,46 @@ final class Session: ObservableObject {
     }
 
     func navigate(_ by: Int) {
+        if onBoard {
+            boardCursor = currentBoard?.nextShortcut(boardCursor, by: by, columns: columns)
+            return
+        }
         let list = items
+        if let pageContent = homePage, pageContent.hasHomeGroups, let first = pageContent.shortcuts.first {
+            if let active = boardCursor {
+                let next = pageContent.nextShortcut(active, by: by, columns: columns)
+                if next != active || by < 0 {
+                    boardCursor = next
+                    return
+                }
+                let column = by == columns ? pageContent.lastRow(columns: columns).firstIndex { $0.id == active } ?? 0 : 0
+                let visible = grid
+                guard let entry = visible.indices.contains(column) && !Layout.isGap(visible[column])
+                    ? visible[column] : visible.first(where: { !Layout.isGap($0) }) else { return }
+                boardCursor = nil
+                selection = entry
+                return
+            }
+            if selection == nil {
+                boardCursor = first.id
+                return
+            }
+            if by < 0, let selected = selection, let index = grid.firstIndex(of: selected),
+               index + by < 0 || grid[..<index].allSatisfy(Layout.isGap) {
+                selection = nil
+                let row = pageContent.lastRow(columns: columns)
+                let column = by == -columns ? index % columns : row.count - 1
+                boardCursor = row[min(column, row.count - 1)].id
+                return
+            }
+        }
         guard !list.isEmpty else { return }
         let index = selection.flatMap { list.firstIndex(of: $0) }
         var next = max(0, min(list.count - 1, index.map { $0 + by } ?? page * pageSize))
         let step = index == nil || by >= 0 ? 1 : -1
         while list.indices.contains(next), Layout.isGap(list[next]) { next += step }
         guard list.indices.contains(next) else { return }
-        if page != next / pageSize { page = next / pageSize }
+        if page != next / pageSize { page = next / pageSize; boardIssue = nil; boardCursor = nil }
         selection = list[next]
     }
 
@@ -473,7 +625,12 @@ final class Session: ObservableObject {
     }
 
     func activate(_ item: String?) {
+        if item == nil, onBoard || (atHome && boardCursor != nil) {
+            if let id = boardCursor { activateShortcut(id) }
+            return
+        }
         guard let id = item ?? grid.first(where: { !Layout.isGap($0) }), !busy, !modal else { return }
+        if let site = website(id)?.site { visit(site); return }
         if layout.titles[id] != nil { go(id); return }
         guard let app = apps[id] else { return }
         busy = true
@@ -496,11 +653,7 @@ final class Session: ObservableObject {
             try edit(&next)
             if next != layout {
                 try store.save(next)
-                if record {
-                    previous.append(layout)
-                    if previous.count > 30 { previous.removeFirst() }
-                    following.removeAll()
-                }
+                if record { remember(.grid(layout)) }
             }
             if !marked.isEmpty { marked = [] }
             let treeChanged = next.contents != layout.contents || next.titles != layout.titles ||
@@ -521,6 +674,7 @@ final class Session: ObservableObject {
     }
 
     func createFolder() {
+        guard !onBoard else { return }
         begin(.create(parent: canArrange ? group : Layout.home, items: orderedSelection))
     }
 
@@ -638,6 +792,9 @@ final class Session: ObservableObject {
         case .slot(let slot):
             guard canArrange else { return }
             if commit({ try $0.place(ids, in: group, at: slot, visible: items) }) { reveal(item) }
+        case .homeGroup(let id):
+            guard atHome, let app = apps[item] else { return }
+            addHomeShortcut(app, group: id)
         case .group(let folder):
             guard parent(of: item) != folder else { return }
             move(item, into: folder, at: .first)
@@ -674,15 +831,17 @@ extension Session {
 
     func clearSelection() {
         if !marked.isEmpty { marked = [] }
+        if boardCursor != nil { boardCursor = nil }
         selection = nil
     }
 
     func mark(_ id: String, range: Bool = false) {
-        guard !readOnly, !modal, !Layout.isGap(id) else { return }
+        guard !readOnly, !modal, !Layout.isGap(id), website(id) == nil else { return }
+        if boardCursor != nil { boardCursor = nil }
         let current = items
         guard let end = current.firstIndex(of: id) else { return }
         if range, let selection, let start = current.firstIndex(of: selection) {
-            marked.formUnion(current[min(start, end)...max(start, end)].filter { !Layout.isGap($0) })
+            marked.formUnion(current[min(start, end)...max(start, end)].filter { !Layout.isGap($0) && website($0) == nil })
         } else if !marked.insert(id).inserted {
             marked.remove(id)
         }
@@ -690,6 +849,12 @@ extension Session {
     }
 
     func locate(_ id: String) {
+        if let match = website(id) {
+            if let number = match.homePage { go(Layout.home); showPage(number) }
+            else { go(Self.boards); selectBoard(match.page) }
+            boardCursor = match.item
+            return
+        }
         guard let parent = parent(of: id) else { return }
         go(parent)
         reveal(id)
@@ -702,9 +867,22 @@ extension Session {
     func removePageTitle() { _ = commit { try $0.namePage(page, nil) } }
 
     func history(redo: Bool) {
+        if onBoard { boardHistory(redo: redo); return }
         guard !modal, !readOnly, let next = redo ? following.last : previous.last else { return }
-        let original = layout
-        guard commit(record: false, { $0 = next }) else { return }
+        let original: Edit
+        switch next {
+        case .grid(let value):
+            original = .grid(layout)
+            guard commit(record: false, { $0 = value }) else { return }
+        case .home(let book, let number):
+            guard let homeState else { return }
+            original = .home(homeState.book, number)
+            do { try store.saveBoards(book, home: true) }
+            catch { notice = Notice(key: .saveFailed); return }
+            applyHome(book)
+            go(Layout.home)
+            showPage(min(number, pageCount - 1))
+        }
         if redo { following.removeLast(); previous.append(original) }
         else { previous.removeLast(); following.append(original) }
     }

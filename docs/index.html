@@ -32,7 +32,7 @@
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 2h20"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
-  <symbol id="light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m-14.14 0 1.42-1.42m11.3-11.3 1.42-1.42"/></symbol>
+  <symbol id="widgets" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="15" y="3" width="6" height="7" rx="2"/><rect x="15" y="14" width="6" height="7" rx="2"/></symbol>
   <symbol id="appearance" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
@@ -53,7 +53,7 @@
     <div class="intro">
       <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> App launcher for Mac</p>
       <h1 id="headline">Your apps.<br><em>Your layout.</em></h1>
-      <p class="lead">Put apps where you’ll remember them. Group apps in nested folders, leave gaps on purpose, and bring up the grid with one shortcut.</p>
+      <p class="lead">Group apps and websites, add a clock or a note, and keep your favorite icons in place. Show or hide the grid with one key.</p>
       <div class="actions">
         <a class="cta" href="#get"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Get Apsio</a>
         <a class="watch" id="watch" href="assets/apsio-film.mp4" aria-haspopup="dialog" aria-label="Watch the Apsio demo, 32 seconds">
@@ -64,7 +64,7 @@
           Watch demo <span>0:32</span>
         </a>
       </div>
-      <p class="version">v0.5.3 <span>·</span> macOS 14+</p>
+      <p class="version">v0.6.1 <span>·</span> macOS 14+</p>
     </div>
     <figure class="tour" aria-label="Explore Apsio screenshots">
       <div class="orbit" aria-hidden="true">
@@ -78,9 +78,9 @@
       <figcaption>
         <div class="views" role="group" aria-label="Screenshots">
           <a href="assets/grid.jpg" data-alt="The Apsio main window with a custom Everyday page and a Studio folder." data-caption="Drag icons into place. Leave empty spaces between groups." aria-current="true"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg>Grid</a>
+          <a href="assets/home.jpg" data-alt="A clock, week, note and a Studio group with apps and a website on Home." data-caption="Add a clock, the week or a note above your apps."><svg class="icon" aria-hidden="true"><use href="#widgets"/></svg>Widgets</a>
           <a href="assets/folder.jpg" data-alt="The Studio folder editor with 16 two-tone icons and a lime accent." data-caption="Pick an icon that follows your accent or use your own image."><svg class="icon" aria-hidden="true"><use href="#folder"/></svg>Folders</a>
           <a href="assets/search.jpg" data-alt="A search for photo with Photo Booth selected in the Studio folder." data-caption="Find apps across all pages, including those in Rarely Used."><svg class="icon" aria-hidden="true"><use href="#search"/></svg>Search</a>
-          <a href="assets/light.jpg" data-alt="The same Everyday layout with the light theme selected." data-caption="Switch themes without moving a single icon."><svg class="icon" aria-hidden="true"><use href="#light"/></svg>Light</a>
           <a href="assets/appearance.jpg" data-alt="Appearance settings showing the light theme and lime accent." data-caption="Choose a theme, an accent color, and the background opacity."><svg class="icon" aria-hidden="true"><use href="#appearance"/></svg>Settings</a>
         </div>
         <p id="caption" aria-live="polite">Drag icons into place. Leave empty spaces between groups.</p>
@@ -105,10 +105,10 @@
   <section class="wrap" id="get">
     <div class="install pair">
       <div>
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Version 0.5.3</p>
+        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Version 0.6.1</p>
         <h2>Get Apsio</h2>
         <p>For macOS Sonoma 14 or later.<br>Universal build for Apple silicon and Intel.</p>
-        <a class="cta" href="https://github.com/rayout/apsio/releases/download/v0.5.3/Apsio-0.5.3-universal.dmg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> Download DMG</a>
+        <a class="cta" href="https://github.com/rayout/apsio/releases/download/v0.6.1/Apsio-0.6.1-universal.dmg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> Download DMG</a>
       </div>
       <div class="steps">
         <h3>Install on your Mac</h3>
@@ -125,6 +125,14 @@
     </div>
     <div class="questions">
       <details>
+        <summary>How do I add widgets or groups to Home?</summary>
+        <p>Choose Add on any Home page, then Widgets or New Group. Drag an app or a website into a group. The original app icon stays in the grid.</p>
+      </details>
+      <details>
+        <summary>Can I see my most-used apps first?</summary>
+        <p>Choose a 7, 14 or 30 day window in Settings → Grid → Home order. Apsio counts successful launches through the launcher while this option is on. Choose Manual to return to your saved layout.</p>
+      </details>
+      <details>
         <summary>Where do newly installed apps appear?</summary>
         <p>Open New Apps. Apsio refreshes the list in the background when you return after a minute. Press ⌘R to check right away. Rarely Used suggests apps you might want to put away. You decide which ones to move.</p>
       </details>
@@ -138,7 +146,7 @@
       </details>
       <details>
         <summary>Where does my layout live?</summary>
-        <p>On your Mac. Organizing the grid leaves your apps in place on disk. Use Export Layout in the ••• menu to save a copy or move it to another Mac. Apsio has no accounts, analytics, or cloud sync.</p>
+        <p>On your Mac. Organizing the grid leaves your apps in place on disk. Use Export Layout in the ••• menu to save a copy or move it to another Mac. Back up <code>home.json</code> and <code>boards.json</code> separately for groups, links and notes. Apsio has no accounts, analytics, or cloud sync.</p>
       </details>
       <details>
         <summary>Which languages can I use?</summary>
@@ -150,7 +158,7 @@
 <footer class="wrap">
   <a class="brand" href="#top" aria-label="Apsio home"><img src="assets/apsio.png" width="50" height="50" alt="">Apsio</a>
   <nav aria-label="Footer">
-    <a href="https://github.com/rayout/apsio/releases/tag/v0.5.3">Release notes <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+    <a href="https://github.com/rayout/apsio/releases/tag/v0.6.1">Release notes <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
     <a href="https://github.com/rayout/apsio/issues">Report an issue <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
   </nav>
 </footer>

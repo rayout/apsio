@@ -45,11 +45,19 @@ struct FolderPicture: Equatable, Codable, Sendable {
         guard size <= Self.maxBytes else { throw Issue(.largePicture) }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        guard let data = try file.read(upToCount: Self.maxBytes + 1), data.count <= Self.maxBytes,
+        guard let data = try file.read(upToCount: Self.maxBytes + 1), data.count <= Self.maxBytes else { throw invalid }
+        try self.init(data: data, website: false)
+    }
+
+    init(data: Data, website: Bool) throws {
+        let invalid = Issue(.invalidPicture)
+        let formats: [UTType] = website ? [.ico, .png, .jpeg, .gif, .webP] : Self.formats
+        guard !data.isEmpty, data.count <= (website ? 524_288 : Self.maxBytes),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source),
-              Self.formats.contains(where: { $0.identifier == type as String }),
+              formats.contains(where: { $0.identifier == type as String }),
               let pixels = Self.dimensions(source) else { throw invalid }
+        if website && (pixels.width > 2048 || pixels.height > 2048) { throw invalid }
         guard pixels.width <= 50_000, pixels.height <= 50_000,
               pixels.width * pixels.height <= 100_000_000 else { throw Issue(.largePicture) }
         let options: [CFString: Any] = [

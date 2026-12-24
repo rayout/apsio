@@ -32,7 +32,7 @@
   <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7Zm0 2h20"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
-  <symbol id="light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m-14.14 0 1.42-1.42m11.3-11.3 1.42-1.42"/></symbol>
+  <symbol id="widgets" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="15" y="3" width="6" height="7" rx="2"/><rect x="15" y="14" width="6" height="7" rx="2"/></symbol>
   <symbol id="appearance" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
 </svg>
 <a class="skip" href="#main">К содержимому</a>
@@ -53,7 +53,7 @@
     <div class="intro">
       <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Лаунчер для Mac</p>
       <h1 id="headline">Всё на<br><em>своём месте.</em></h1>
-      <p class="lead">Разложите приложения по папкам, оставьте промежутки между группами и открывайте сетку одним сочетанием клавиш.</p>
+      <p class="lead">Соберите приложения и сайты в группы, добавьте часы или заметку. Открывайте и скрывайте сетку одной клавишей.</p>
       <div class="actions">
         <a class="cta" href="#get"><svg class="icon" aria-hidden="true"><use href="#down"/></svg>Скачать Apsio</a>
         <a class="watch" id="watch" href="assets/apsio-film.mp4" aria-haspopup="dialog" aria-label="Как работает Apsio, 32 секунды">
@@ -64,7 +64,7 @@
           Смотреть <span>0:32</span>
         </a>
       </div>
-      <p class="version">v0.5.3 <span>·</span> macOS 14+</p>
+      <p class="version">v0.6.1 <span>·</span> macOS 14+</p>
     </div>
     <figure class="tour" aria-label="Снимки экрана Apsio">
       <div class="orbit" aria-hidden="true">
@@ -78,9 +78,9 @@
       <figcaption>
         <div class="views" role="group" aria-label="Снимки экрана">
           <a href="assets/grid.jpg" data-alt="Окно Apsio со страницей «На каждый день» и папкой «Студия»." data-caption="Перетаскивайте значки и оставляйте свободные места между группами." aria-current="true"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg>Сетка</a>
+          <a href="assets/home.jpg" data-alt="На Главной видны часы, неделя, заметка и группа «Студия» с приложениями и сайтом." data-caption="Добавьте часы, неделю или заметку над сеткой приложений."><svg class="icon" aria-hidden="true"><use href="#widgets"/></svg>Виджеты</a>
           <a href="assets/folder.jpg" data-alt="Редактор папки «Студия» с набором из 16 значков с лаймовым акцентом." data-caption="Выберите значок под цвет акцента или добавьте свою картинку."><svg class="icon" aria-hidden="true"><use href="#folder"/></svg>Папки</a>
           <a href="assets/search.jpg" data-alt="Поиск по слову «photo» нашёл Photo Booth в папке «Студия»." data-caption="Поиск находит приложения на всех страницах, в том числе в разделе «Редко»."><svg class="icon" aria-hidden="true"><use href="#search"/></svg>Поиск</a>
-          <a href="assets/light.jpg" data-alt="Страница «На каждый день» в светлой теме." data-caption="Смените тему. Все значки останутся на своих местах."><svg class="icon" aria-hidden="true"><use href="#light"/></svg>Светлая</a>
           <a href="assets/appearance.jpg" data-alt="Светлая тема и лаймовый акцент в настройках оформления." data-caption="Настройте тему, цвет акцента и прозрачность фона."><svg class="icon" aria-hidden="true"><use href="#appearance"/></svg>Настройки</a>
         </div>
         <p id="caption" aria-live="polite">Перетаскивайте значки и оставляйте свободные места между группами.</p>
@@ -105,10 +105,10 @@
   <section class="wrap" id="get">
     <div class="install pair">
       <div>
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Версия 0.5.3</p>
+        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Версия 0.6.1</p>
         <h2>Скачать Apsio</h2>
         <p>Для macOS Sonoma 14 и новее.<br>Одна сборка для Apple silicon и Intel.</p>
-        <a class="cta" href="https://github.com/rayout/apsio/releases/download/v0.5.3/Apsio-0.5.3-universal.dmg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> Скачать DMG</a>
+        <a class="cta" href="https://github.com/rayout/apsio/releases/download/v0.6.1/Apsio-0.6.1-universal.dmg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> Скачать DMG</a>
       </div>
       <div class="steps">
         <h3>Как установить</h3>
@@ -125,6 +125,14 @@
     </div>
     <div class="questions">
       <details>
+        <summary>Как добавить группу или виджет на Главную?</summary>
+        <p>Нажмите «Добавить» на нужной странице. Выберите «Виджеты» или «Новая группа». В группу можно перетащить сайт или приложение. Исходный значок останется в сетке.</p>
+      </details>
+      <details>
+        <summary>Как вывести вперёд часто открываемые приложения?</summary>
+        <p>В разделе «Настройки» → «Сетка» выберите порядок на Главной за последние 7, 14 или 30 дней. Apsio учитывает только успешные запуски через него, пока сортировка включена. Выберите «Вручную», чтобы вернуть свою раскладку.</p>
+      </details>
+      <details>
         <summary>Как найти недавно установленные программы?</summary>
         <p>Откройте «Новые». Apsio обновляет список в фоне, когда вы возвращаетесь спустя минуту. Нажмите ⌘R, чтобы сразу проверить изменения. В разделе «Редко» можно посмотреть подсказки и самостоятельно выбрать, что убрать с главной.</p>
       </details>
@@ -138,7 +146,7 @@
       </details>
       <details>
         <summary>Где хранится раскладка?</summary>
-        <p>На вашем Mac. Приложения на диске остаются на своих местах. Чтобы сохранить копию или перенести раскладку, выберите «Экспорт раскладки…» в меню •••. В Apsio нет учётных записей, аналитики и облачной синхронизации.</p>
+        <p>На вашем Mac. Приложения на диске остаются на своих местах. Чтобы сохранить копию или перенести раскладку, выберите «Экспорт раскладки…» в меню •••. Для групп, ссылок и заметок отдельно скопируйте <code>home.json</code> и <code>boards.json</code>. В Apsio нет учётных записей, аналитики и облачной синхронизации.</p>
       </details>
       <details>
         <summary>Как выбрать язык приложения?</summary>
@@ -150,7 +158,7 @@
 <footer class="wrap">
   <a class="brand" href="#top" aria-label="Apsio, в начало"><img src="../assets/apsio.png" width="50" height="50" alt="">Apsio</a>
   <nav aria-label="Полезные ссылки">
-    <a href="https://github.com/rayout/apsio/releases/tag/v0.5.3">Что нового <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+    <a href="https://github.com/rayout/apsio/releases/tag/v0.6.1">Что нового <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
     <a href="https://github.com/rayout/apsio/issues">Сообщить об ошибке <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
   </nav>
 </footer>

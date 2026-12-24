@@ -149,7 +149,12 @@ struct Preferences: Equatable {
     var iconSize: Double = 76
     var showLabels = true
     var compactHeader = false
+    var showBoards = false
+    var hideHomeExtras = false
     var automaticUpdateChecks = false
+    static let popularityPeriods = [7, 14, 30]
+    var popularityDays = 0
+    var rankByLaunches: Bool { Self.popularityPeriods.contains(popularityDays) }
     static let rarePeriods = [30, 60, 90]
     static let recentPeriods = [7, 14, 30]
     var rareDays = 30
@@ -175,7 +180,11 @@ struct Preferences: Equatable {
         if Self.sizes.contains(size) { iconSize = size }
         fullscreen = defaults.bool(forKey: "fullscreen")
         compactHeader = defaults.bool(forKey: "compactHeader")
+        showBoards = defaults.bool(forKey: "showBoards")
+        hideHomeExtras = defaults.bool(forKey: "hideHomeExtras")
         automaticUpdateChecks = defaults.bool(forKey: "automaticUpdateChecks")
+        let popularity = defaults.integer(forKey: "popularityDays")
+        if Self.popularityPeriods.contains(popularity) { popularityDays = popularity }
         let rare = defaults.integer(forKey: "rareDays")
         let recent = defaults.integer(forKey: "recentDays")
         if Self.rarePeriods.contains(rare) { rareDays = rare }
@@ -192,7 +201,10 @@ struct Preferences: Equatable {
         defaults.set(fullscreen, forKey: "fullscreen")
         defaults.set(showLabels, forKey: "showLabels")
         defaults.set(compactHeader, forKey: "compactHeader")
+        defaults.set(showBoards, forKey: "showBoards")
+        defaults.set(hideHomeExtras, forKey: "hideHomeExtras")
         defaults.set(automaticUpdateChecks, forKey: "automaticUpdateChecks")
+        defaults.set(popularityDays, forKey: "popularityDays")
         defaults.set(rareDays, forKey: "rareDays")
         defaults.set(recentDays, forKey: "recentDays")
     }
@@ -240,6 +252,20 @@ enum Phrase: String, CaseIterable {
     case updates, automaticChecks, updateHint, checkNow, checking, updateAvailable
     case upToDate, checkFailed, lastChecked, openRelease, checkPrompt
     case shortcutBusy, shortcutSystem, shortcutReserved, manualShortcut, modifierHint, lime
+
+    case boards, boardsToggle, boardsHint, boardToday, boardQuick, boardAdd
+    case boardNew, boardRename, boardName, boardStart, boardNewGroup, boardGroup
+    case boardGroupName, boardRenameGroup, boardAddSite, boardEditSite, boardAddApp, boardChooseApp
+    case boardTo, boardAddress, boardSiteName, boardNameHint, boardIcon, boardIconHint
+    case boardResetIcon, boardIconError, boardWidgets, boardClock, boardWeek, boardNote
+    case boardEmptyNote, boardNoteLimit, boardHideWidget, boardAppleWidgets, boardRemove, boardDelete
+    case boardDeleteGroup, boardDeleteAction, boardConfirmDelete, boardConfirmGroup, boardUp, boardDown
+    case boardSearch, boardEmpty, boardDragHint, boardMissingApp, boardInvalidURL, boardDuplicate
+    case boardNameError, boardUnreadable, boardLimit
+    case boardSystemHint, boardPhoneHint, boardAppleGuide, boardLocate
+    case popularity, popularityHint, popularityPeriod, popularityCount, popularityManual
+    case homeOrder, popularityOption, popularitySource
+    case homeShow, homeHide, homeShortcut, homeUnreadable, homeGroupDrop, homeLocate, homeApps
 
     var isShortcutIssue: Bool {
         [.shortcutBusy, .shortcutSystem, .shortcutReserved, .shortcutUnavailable, .badKey].contains(self)

@@ -87,6 +87,102 @@ struct SmartTests {
         defaults.set(-5, forKey: "rareDays")
         defaults.set(600, forKey: "recentDays")
         check("Невозможные периоды сбрасываются", Preferences(from: defaults) == Preferences())
+        let historyStore = Store(directory: dir.appendingPathComponent("frequency"))
+        let library = [active, current, old, favorite, rare]
+        var accepted = false
+        let live = Session(store: historyStore, catalog: library) { _, done in done(accepted) }
+        live.insertSpace(before: current.id)
+        live.begin(.create(parent: Layout.home, items: [favorite.id]))
+        live.draft = "Pinned"
+        live.submit()
+        live.move(rare.id, into: Layout.rare)
+        let manual = live.items
+        let saved = try Data(contentsOf: historyStore.file)
+        accepted = true
+        live.activate(old.id)
+        live.preferences.popularityDays = 7
+        check("Включение не превращает старую дату в статистику", live.launchCount(old.id) == 0 && live.items == manual)
+        accepted = false
+        live.activate(old.id)
+        check("Ошибка запуска не увеличивает частоту", live.launchCount(old.id) == 0)
+        accepted = true
+        let pair = manual.filter { live.apps[$0] != nil }
+        guard let last = pair.last, let first = pair.first, pair.count == 3 else { throw Issue("Нет трёх значков на Главной") }
+        live.activate(last)
+        check("Популярное приложение передвинулось в первую ячейку приложения",
+              live.items.first { live.apps[$0] != nil } == last && live.launchCount(last) == 1)
+        live.activate(first)
+        check("При равной частоте побеждает ручной порядок",
+              live.items.filter { live.apps[$0] != nil } == [first, last, pair[1]])
+        live.openDocuments = { _, _, done in done(true) }
+        _ = live.documents([dir.appendingPathComponent("note.txt")], to: last)
+        check("Успешная отправка документа считается одним открытием", live.launchCount(last) == 2)
+        live.activate(rare.id)
+        live.activate(favorite.id)
+        check("Скрытые приложения и содержимое папок остаются там же",
+              !live.items.contains(rare.id) && !live.items.contains(favorite.id) && !live.canArrange)
+        check("Папки и пустые места не сдвигаются", manual.indices.allSatisfy {
+            live.apps[manual[$0]] != nil || live.items[$0] == manual[$0]
+        })
+        live.preferences.save(to: defaults)
+        let reload = Session(store: historyStore, catalog: library, preferences: Preferences(from: defaults)) { _, done in done(true) }
+        check("Частота и окно времени сохранены", reload.items == live.items && reload.launchCount(last) == 2 &&
+              reload.preferences.popularityDays == 7)
+        reload.go(Session.all)
+        check("Все приложения сохраняют алфавитный порядок", reload.items == reload.sorted.map(\.id))
+        reload.go(Layout.home)
+        reload.preferences.popularityDays = 0
+        reload.activate(first)
+        let after = try Data(contentsOf: historyStore.file)
+        check("Отключение возвращает ручной порядок без перезаписи сетки", reload.items == manual && saved == after && reload.canArrange)
+        reload.preferences.popularityDays = 14
+        check("Когда сортировка выключена, запуски не добавляются", reload.launchCount(first) == 1)
+        defaults.set(8, forKey: "popularityDays")
+        check("Неизвестный период даёт ручной режим", Preferences(from: defaults).popularityDays == 0)
+
+        // Use one unchanged history to verify that each rolling window elects a different app.
+        let periods = Store(directory: dir.appendingPathComponent("periods"))
+        let trio = [old, current, active]
+        let seed = Session(store: periods, catalog: trio) { _, _ in }
+        let trioManual = seed.items
+        let baseline = try Data(contentsOf: periods.file)
+        var events = AppDates(store: periods)
+        for day in [26, 24, 21, 19] { events.opened(old, at: ago(day), count: true) }
+        for day in [13, 11, 9] { events.opened(current, at: ago(day), count: true) }
+        for day in [6, 2] { events.opened(active, at: ago(day), count: true) }
+        let rankings = Session(store: periods, catalog: trio) { _, _ in }
+        check("Сохранённые события не включают сортировку сами", !rankings.homeSorted && rankings.items == trioManual)
+        for (window, winner) in [(7, active), (14, current), (30, old)] {
+            rankings.preferences.popularityDays = window
+            check("Лидер за \(window) дней — \(winner.name)", rankings.items.first == winner.id)
+        }
+        rankings.updatePopularity(now: now.addingTimeInterval(10 * 86_400))
+        check("После сдвига окна лидер сменился без новых открытий", rankings.items.first == current.id)
+        rankings.updatePopularity(now: now.addingTimeInterval(31 * 86_400))
+        check("После истечения всех событий восстановлен ручной порядок", rankings.items == trioManual)
+        let untouched = try Data(contentsOf: periods.file)
+        check("Смена лидеров не меняет файл раскладки", untouched == baseline)
+        rankings.go(Layout.home)
+        rankings.move(old.id, into: Layout.rare)
+        check("Убранное с Главной приложение исчезает из сортировки сразу",
+              rankings.items.first == current.id && !rankings.items.contains(old.id) && rankings.launchCount(old.id) == 4)
+
+        // Exercise the sliding cutoff precisely, including an event on its lower bound.
+        var cache = AppDates(store: historyStore)
+        let boundary = now.addingTimeInterval(60 * 86_400)
+        for days in [31, 30, 20, 14, 9, 7, 5, 1, 0] {
+            cache.opened(old, at: boundary.addingTimeInterval(-Double(days) * 86_400), count: true)
+        }
+        check("Точные границы окна 7, 14 и 30 дней",
+              cache.counts(days: 7, now: boundary)[old.bundle] == 3 &&
+              cache.counts(days: 14, now: boundary)[old.bundle] == 5 &&
+              cache.counts(days: 30, now: boundary)[old.bundle] == 7)
+        check("Сдвиг окна удаляет старые запуски без сброса всей статистики",
+              cache.counts(days: 7, now: boundary.addingTimeInterval(2 * 86_400))[old.bundle] == 2 &&
+              cache.counts(days: 7, now: boundary.addingTimeInterval(8 * 86_400)).isEmpty)
+        let later = boundary.addingTimeInterval(31 * 86_400)
+        cache.observe(library, now: later)
+        check("Лишние записи удалены с диска", AppDates(store: historyStore).counts(days: 30, now: boundary).isEmpty)
         print("Smart OK — \(total)")
     }
 }
