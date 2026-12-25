@@ -175,6 +175,10 @@ open ./Apsio.app
 
 Команда `./build.sh --dmg` создаёт `Apsio-0.6.1-universal.dmg` для Apple silicon и Intel в папке проекта и ZIP с тем же приложением в `.build/distribution/`. При первой сборке DMG понадобятся Python 3, pip и доступ к PyPI. Скрипт ставит инструменты упаковки в `.build/dmg-python`. Откройте образ, перетащите Apsio в «Программы» и извлеките диск. Локальная сборка подписана ad hoc. Для распространения с Developer ID и нотариальной проверкой Apple нужны отдельные шаги.
 
+## Ещё от rayout
+
+[StageLeft](https://rayout.github.io/stageleft/ru/) показывает окна приложения при наведении на значок в Dock и переключает их по <kbd>⌘</kbd> + <kbd>&#96;</kbd>.
+
 ## Участники проекта
 
 [rayout](https://github.com/rayout) · [OpenAI Codex](https://github.com/codex)

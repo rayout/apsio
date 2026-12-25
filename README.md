@@ -150,6 +150,10 @@ Run `./test.sh --smart` for launch frequency and the two smart sections or `./te
 
 See the [design and test plan](SPEC.md) for implementation details.
 
+## More by rayout
+
+[StageLeft](https://rayout.github.io/stageleft/?lang=en) previews an app’s windows in the Dock. Press Command and the grave key to switch between them.
+
 ## Contributors
 
 [rayout](https://github.com/rayout) · [OpenAI Codex](https://github.com/codex)

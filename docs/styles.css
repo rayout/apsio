@@ -361,3 +361,37 @@ body:has(dialog[open]) { overflow: hidden }
   .orbit .icon:last-child { animation-delay: -1s }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+
+/* The two apps share a developer and a reciprocal link, without a third site or tracking. */
+.siblings { margin-bottom: clamp(44px, 6vw, 88px) }
+.sibling {
+  display: grid; align-items: center; grid-template-columns: auto 1fr auto;
+  gap: clamp(32px, 5vw, 90px); padding: clamp(26px, 3.75vw, 58px);
+  border: 1px solid var(--line); border-radius: 30px;
+  background: radial-gradient(ellipse 42% 200% at 15% 130%, #60508e44, transparent),
+              radial-gradient(ellipse 16% 100% at 25% 0, #b0da2920, transparent), #18181c;
+}
+.sibling:hover { border-color: #c9f7457a }
+.sibling-copy { display: grid; gap: .35rem; color: var(--muted); line-height: 1.53; max-width: 46ch }
+.sibling-copy strong { font: 550 2.25rem/1.2 var(--font); letter-spacing: -.05em; color: var(--text) }
+.constellation, .visit { display: flex; align-items: center }
+.constellation img { width: clamp(51px, 5.2vw, 80px); filter: drop-shadow(0 10px 11px #0005); transform: rotate(-9deg) }
+.constellation img:last-child { transform: rotate(9deg); width: clamp(60px, 6vw, 92px) }
+.constellation svg { width: clamp(55px, 7.6vw, 118px); fill: none; color: var(--lime) }
+.constellation path { stroke: #e5e8d59c; stroke-dasharray: 4 5; stroke-width: 2 }
+.visit { justify-content: center; gap: 8px; color: var(--lime); font-weight: 580 }
+@media (prefers-reduced-motion: no-preference) {
+  .constellation img, .visit .icon { transition: transform .24s }
+  .sibling:hover .constellation img:last-child { transform: translateY(-5px) rotate(0) scale(1.05) }
+  .sibling:hover .visit .icon { transform: translate(2px,-2px) }
+}
+@media (max-width: 830px) {
+  .sibling { grid-template-columns: auto 1fr; gap: 15px 32px }
+  .constellation { grid-row: span 2 }
+  .visit { justify-content: flex-start }
+}
+@media (max-width: 595px) {
+  .sibling { grid-template-columns: 1fr; gap: 18px; border-radius: 23px }
+  .constellation { grid-row: auto }
+  .sibling-copy strong { font-size: 2rem }
+}
