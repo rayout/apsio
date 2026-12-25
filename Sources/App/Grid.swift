@@ -7,7 +7,21 @@ private struct TileFrames: PreferenceKey {
     }
 }
 
+private struct PageAreas: PreferenceKey {
+    static let defaultValue: [UUID: PageScrollArea] = [:]
+    static func reduce(value: inout [UUID: PageScrollArea], nextValue: () -> [UUID: PageScrollArea]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 extension View {
+    func pageScrollArea(_ id: UUID, in viewport: CGRect) -> some View {
+        background(GeometryReader { proxy in
+            let area = PageScrollArea(id: id, viewport: viewport, content: proxy.frame(in: .named("ApsioGrid")))
+            Color.clear.preference(key: PageAreas.self, value: [id: area])
+        })
+    }
+
     func gridTarget(_ target: Destination, within viewport: CGRect? = nil) -> some View {
         background(GeometryReader { proxy in
             let frame = proxy.frame(in: .named("ApsioGrid"))
@@ -19,6 +33,7 @@ extension View {
     func gridSurface(_ pointer: GridPointer) -> some View {
         coordinateSpace(name: "ApsioGrid")
             .onPreferenceChange(TileFrames.self) { pointer.frames = $0 }
+            .onPreferenceChange(PageAreas.self) { pointer.scrollAreas = $0 }
     }
 }
 
@@ -26,6 +41,7 @@ extension View {
 @MainActor
 final class GridPointer: ObservableObject {
     var frames: [Destination: CGRect] = [:]
+    var scrollAreas: [UUID: PageScrollArea] = [:]
     private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags)?
     @Published private(set) var preview: (id: String, point: CGPoint)?
     var tracking: Bool { press != nil }

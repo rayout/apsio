@@ -16,9 +16,7 @@ final class LauncherWindow: NSWindow {
     var session: Session!
 
     let pointer = GridPointer()
-    private var lastTurn: TimeInterval = 0
-    private var scroll: CGFloat = 0
-    private var turned = false
+    private var pageScroll = PageScroll()
 
     override func miniaturize(_ sender: Any?) {
         if session.preferences.desktop.icons == .dockAndMenu { super.miniaturize(sender) }
@@ -99,26 +97,17 @@ final class LauncherWindow: NSWindow {
         }
         if event.type == .scrollWheel && pointer.tracking { return }
         if event.type == .scrollWheel, session.editing == nil {
-            if (session.onBoard || session.hasHomeContent) && abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) {
-                if event.phase == .ended || event.phase == .cancelled || event.phase == .began {
-                    turned = false
-                    scroll = 0
-                }
-                return super.sendEvent(event)
-            }
-            if event.momentumPhase != [] { return }
-            if event.phase == .began { turned = false; scroll = 0 }
-            if event.phase == .ended || event.phase == .cancelled { turned = false; scroll = 0; return }
-            guard !turned else { return }
-            let delta = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ?
-                event.scrollingDeltaX : event.scrollingDeltaY
-            let precise = event.hasPreciseScrollingDeltas
-            scroll += delta
-            if (precise ? abs(scroll) > 24 : abs(scroll) > 0) && event.timestamp - lastTurn > 0.22 {
-                session.showPage((session.onBoard ? session.boardNumber : session.page) + (scroll < 0 ? 1 : -1))
-                turned = event.phase != []
-                lastTurn = event.timestamp
-                scroll = 0
+            let point = event.locationInWindow
+            let location = CGPoint(x: point.x, y: (contentView?.bounds.height ?? Theme.height) - point.y)
+            let area = (session.atHome || session.onBoard) ? session.surfacePage.flatMap { pointer.scrollAreas[$0.id] } : nil
+            switch pageScroll.route(x: event.scrollingDeltaX, y: event.scrollingDeltaY,
+                                    precise: event.hasPreciseScrollingDeltas, phase: event.phase,
+                                    momentum: event.momentumPhase, time: event.timestamp,
+                                    location: location, area: area) {
+            case .content: return super.sendEvent(event)
+            case .ignore: return
+            case .turn(let step):
+                session.showPage((session.onBoard ? session.boardNumber : session.page) + step)
             }
             return
         }

@@ -3,6 +3,24 @@ import Foundation
 // Keep one entry per bundle, so replacing or moving a copy doesn't make it new.
 // Only successful Apsio launches write a last-opened date. System dates stay in memory.
 struct AppDates {
+    static let recentsLimit = 4
+    // Display-only suggestions, in a fixed order independent of the interface language.
+    private static let starterBundles = [
+        "com.apple.Safari", "com.apple.Notes", "com.apple.iCal", "com.apple.calculator",
+        "com.apple.Preview", "com.apple.Music", "com.apple.Maps", "com.apple.TextEdit",
+        "com.apple.mail", "com.apple.Photos"
+    ]
+    // Catalog resolves /Applications/Safari.app to a system volume on recent macOS releases.
+    private static let safariLink = URL(fileURLWithPath: "/Applications/Safari.app")
+    private static let safariPath = safariLink.resolvingSymlinksInPath().path
+
+    private static func canSuggest(_ app: Installed) -> Bool {
+        guard starterBundles.contains(app.bundle) else { return false }
+        let path = app.url.path
+        if path.hasPrefix("/System/Applications/") { return true }
+        return app.bundle == "com.apple.Safari" && (path == safariLink.path || path == safariPath)
+    }
+
     private struct Entry: Codable {
         let added: Date?
         var opened: Date?
@@ -92,7 +110,7 @@ struct AppDates {
     }
 
     func sections(_ catalog: [Installed], layout: Layout, preferences: Preferences, now: Date)
-        -> (recent: [String], suggestions: [String], lastOpened: [String]) {
+        -> (recent: [String], suggestions: [String], lastOpened: [String], starters: [String]) {
         let day: TimeInterval = 86_400
         let recentCutoff = now.addingTimeInterval(-Double(preferences.recentDays) * day)
         let rareCutoff = now.addingTimeInterval(-Double(preferences.rareDays) * day)
@@ -105,6 +123,7 @@ struct AppDates {
         var recent: [(String, Date)] = []
         var suggestions: [(String, Date)] = []
         var opened: [(String, Date)] = []
+        var starters: [String: String] = [:]
         // Older caches only know the bundle. Don't guess when several copies exist.
         var ambiguous = Set<String>()
         if preferences.showRecents {
@@ -112,10 +131,14 @@ struct AppDates {
             for app in catalog where !seen.insert(app.bundle).inserted { ambiguous.insert(app.bundle) }
         }
         for app in catalog where !hidden.contains(app.id) {
-            if preferences.showRecents, !favorites.contains(app.id), !app.bundle.isEmpty,
-               let entry = entries[app.bundle], let stamp = entry.opened, stamp <= now,
-               entry.openedID.map({ $0 == app.id }) ?? !ambiguous.contains(app.bundle) {
-                opened.append((app.id, stamp))
+            if preferences.showRecents, !favorites.contains(app.id), !app.bundle.isEmpty {
+                if let entry = entries[app.bundle], let stamp = entry.opened {
+                    if stamp <= now, entry.openedID.map({ $0 == app.id }) ?? !ambiguous.contains(app.bundle) {
+                        opened.append((app.id, stamp))
+                    }
+                } else if opened.count < Self.recentsLimit, !ambiguous.contains(app.bundle), Self.canSuggest(app) {
+                    starters[app.bundle] = app.id
+                }
             }
             let date = added(app)
             if let date, date >= recentCutoff && date <= now {
@@ -126,8 +149,10 @@ struct AppDates {
             }
         }
         // Stable sorting preserves localized name order for equal timestamps.
+        let lastOpened = opened.sorted { $0.1 > $1.1 }.prefix(Self.recentsLimit).map(\.0)
+        let remaining = Self.recentsLimit - lastOpened.count
         return (recent.sorted { $0.1 > $1.1 }.map(\.0),
                 suggestions.sorted { $0.1 < $1.1 }.map(\.0),
-                opened.sorted { $0.1 > $1.1 }.prefix(4).map(\.0))
+                lastOpened, Array(Self.starterBundles.lazy.compactMap { starters[$0] }.prefix(remaining)))
     }
 }

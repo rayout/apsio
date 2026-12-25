@@ -2,6 +2,32 @@ import AppKit
 import Carbon.HIToolbox
 import os
 
+// Keep generated wheel events local to the fixture. The app receives the same
+// NSEvent properties as for a mouse, without posting anything to the system.
+private final class FixtureWheel: NSEvent, @unchecked Sendable {
+    weak var owner: NSWindow?
+    var number = 0
+    var point = CGPoint.zero
+    var time: TimeInterval = 0
+    var movement = CGPoint.zero
+    var gesturePhase: NSEvent.Phase = []
+    var inertia: NSEvent.Phase = []
+    var precise = false
+    override var window: NSWindow? { owner }
+    override var windowNumber: Int { number }
+    override var locationInWindow: CGPoint { point }
+    override var type: NSEvent.EventType { .scrollWheel }
+    override var modifierFlags: NSEvent.ModifierFlags { [] }
+    override var timestamp: TimeInterval { time }
+    override var hasPreciseScrollingDeltas: Bool { precise }
+    override var deltaX: CGFloat { movement.x }
+    override var deltaY: CGFloat { movement.y }
+    override var scrollingDeltaX: CGFloat { movement.x }
+    override var scrollingDeltaY: CGFloat { movement.y }
+    override var phase: NSEvent.Phase { gesturePhase }
+    override var momentumPhase: NSEvent.Phase { inertia }
+}
+
 // Compiled only into .build/WindowTests.app. All events are local to this instance's own window.
 @MainActor
 enum WindowTests {
@@ -51,6 +77,9 @@ enum WindowTests {
     }
 
     static var requests: [URL] = []
+    static var quickBars: [Phrase: CGRect] = [:]
+    static var quickButtons: [String: CGRect] = [:]
+    static var pinFrame: CGRect?
     static var opened = false
     static var deliveredFiles: [URL] = []
 
@@ -894,6 +923,129 @@ enum WindowTests {
         try check("Щелчки по названию не меняют раскладку", layout == (try? Data(contentsOf: store.file)) && requests.isEmpty)
     }
 
+    private static func wheel(_ window: LauncherWindow, _ delta: CGFloat, x: CGFloat = 0,
+                              phase: NSEvent.Phase = [], momentum: NSEvent.Phase = [],
+                              at point: CGPoint = CGPoint(x: 440, y: 380)) {
+        let event = FixtureWheel()
+        event.owner = window
+        event.number = window.windowNumber
+        event.point = CGPoint(x: point.x, y: window.contentView!.bounds.height - point.y)
+        event.time = ProcessInfo.processInfo.systemUptime
+        event.movement = CGPoint(x: x, y: delta)
+        event.gesturePhase = phase
+        event.inertia = momentum
+        event.precise = !phase.isEmpty || !momentum.isEmpty
+        window.sendEvent(event)
+    }
+
+    private static func checkWheelPhases() throws {
+        let frame = CGRect(x: 32, y: 120, width: 848, height: 464)
+        let id = UUID()
+        let top = PageScrollArea(id: id, viewport: frame, content: frame.insetBy(dx: 0, dy: -100).offsetBy(dx: 0, dy: 100))
+        let bottom = PageScrollArea(id: id, viewport: frame, content: frame.insetBy(dx: 0, dy: -100).offsetBy(dx: 0, dy: -100))
+        var router = PageScroll()
+        func send(_ y: CGFloat, _ time: TimeInterval, _ area: PageScrollArea,
+                  phase: NSEvent.Phase = [], momentum: NSEvent.Phase = []) -> PageScroll.Action {
+            router.route(x: 0, y: y, precise: true, phase: phase, momentum: momentum, time: time,
+                         location: CGPoint(x: 250, y: 410), area: area)
+        }
+        try check("Плавное колесо без фаз передаёт прокрутку странице у края",
+                  send(-10, 0, top) == .content && send(-12, 0.02, bottom) == .ignore &&
+                  send(-14, 0.06, bottom) == .turn(1) && send(-45, 0.09, bottom) == .ignore)
+        try check("Инерция свайпа внутри списка не перелистывает страницу у края",
+                  send(-26, 1, top, phase: .began) == .content &&
+                  send(-33, 1.1, bottom, phase: .changed) == .content &&
+                  send(0, 1.2, bottom, phase: .ended) == .content &&
+                  send(-50, 1.3, bottom, momentum: .changed) == .content)
+        try check("Новый свайп с нижней границы листает вперёд, с верхней — назад",
+                  send(-25, 2, bottom, phase: .began) == .turn(1) &&
+                  send(32, 3, top, phase: .began) == .turn(-1))
+        try check("Разделённые паузой касания не складываются", send(-16, 5, bottom) == .ignore &&
+                  send(-18, 6, bottom) == .ignore)
+    }
+
+    private static func checkCompactGroup(_ session: Session, _ window: LauncherWindow) async throws {
+        guard let app = catalog.first(where: { $0.englishName == "Safari" }) else { throw Issue("Safari") }
+        let before = try Data(contentsOf: store.file)
+        let grid = session.grid
+        session.preferences.compactHeader = true
+        session.editBoard(.group)
+        session.boardDraft?.name = "Тест"
+        session.saveBoardEditor()
+        session.addHomeShortcut(app)
+        session.clearSelection()
+        await settle()
+        try snapshot(window, "HomeCompactGroup")
+        guard let page = session.homePage, let area = window.pointer.scrollAreas[page.id] else {
+            throw Issue("Нет области прокрутки Главной")
+        }
+        try check("Одна группа и все 32 приложения видны без вертикальной прокрутки",
+                  !area.canScrollDown && !area.canScrollUp && grid.count == 32 &&
+                  grid.allSatisfy { (window.pointer.frames[.center($0)]?.height ?? 0) > 85 })
+        wheel(window, -1)
+        await settle()
+        try check("Колесо из группы на вторую страницу", session.page == 1 && !session.hasHomeContent)
+        wheel(window, -1)
+        await settle()
+        try check("Колесо со второй страницы на третью", session.page == 2)
+        wheel(window, 1)
+        await settle()
+        wheel(window, 1)
+        await settle()
+        try check("Обратно с третьей страницы на первую без ручного переключения",
+                  session.page == 0 && session.grid == grid && session.homePage == page)
+        wheel(window, -8, phase: .began)
+        try check("Короткое касание трекпада не листает", session.page == 0)
+        wheel(window, -20, phase: .changed)
+        await settle()
+        wheel(window, -56, phase: .changed)
+        wheel(window, 0, phase: .ended)
+        wheel(window, -75, momentum: .began)
+        wheel(window, -18, momentum: .changed)
+        wheel(window, 0, momentum: .ended)
+        try check("Один свайп с инерцией переключает страницу ровно один раз", session.page == 1)
+        wheel(window, 1)
+        await settle()
+        session.preferences.compactHeader = false
+        await settle()
+        try snapshot(window, "HomeRegularGroup")
+        try check("С обычной шапкой видны обе границы страницы",
+                  session.page == 0 && window.pointer.scrollAreas[page.id]?.canScrollDown == false &&
+                  grid.allSatisfy { (window.pointer.frames[.center($0)]?.height ?? 0) > 72 })
+        session.history(redo: false)
+        session.history(redo: false)
+        await settle()
+        try check("Группа и перелистывание не меняют сетку и не запускают приложения",
+                  requests.isEmpty && !session.hasHomeContent && session.grid == grid &&
+                  before == (try? Data(contentsOf: store.file)))
+
+        guard let original = session.homeState?.book else { throw Issue("Нет Главной") }
+        var sample = original
+        var tall = BoardPage(widgets: [.clock, .week, .note])
+        tall.groups = [BoardGroup(name: "Студия", items: catalog.prefix(5).map { BoardItem(target: .app(BoardApp($0))) })]
+        var last = BoardPage(widgets: [.clock, .week, .note])
+        last.groups = [BoardGroup(name: "Ссылки", items: catalog.suffix(4).map { BoardItem(target: .app(BoardApp($0))) })]
+        sample.pages = [page, tall, last]
+        session.applyHome(sample)
+        session.showPage(2)
+        await settle()
+        try snapshot(window, "HomePartial")
+        if session.grid.count <= session.columns {
+            try check("Последняя неполная страница не прокручивается через пустые места",
+                      window.pointer.scrollAreas[last.id]?.canScrollDown == false &&
+                      session.grid.allSatisfy { (window.pointer.frames[.center($0)]?.height ?? 0) > 85 })
+        }
+        wheel(window, 1)
+        await settle()
+        try check("Возврат к длинной странице открывает её сверху",
+                  session.page == 1 && window.pointer.scrollAreas[tall.id]?.canScrollUp == false)
+        wheel(window, 1)
+        await settle()
+        try check("Колесо с верхней границы длинной второй страницы возвращает на первую", session.page == 0)
+        session.applyHome(original)
+        await settle()
+    }
+
     private static func checkHome(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void,
                                   drag: (String, Destination, CGFloat) throws -> Void) async throws {
         let session = delegate.session!
@@ -912,21 +1064,23 @@ enum WindowTests {
             window.makeKeyAndOrderFront(nil)
             await waitForWindow { window.isKeyWindow }
         }
+        try checkWheelPhases()
+        try await checkCompactGroup(session, window)
         try await checkFolderBack(session, window)
         key(kVK_ANSI_N, "n", true)
         try check("⌘N сохранил действие новой папки", session.editing != nil && session.boardDraft == nil)
         key(kVK_Escape, "", false)
         await settle()
         let add = try await menuTitles(757, 39, in: window)
-        try check("Меню добавления на Главной открывает доступ к группам, виджетам и ссылкам",
-                  [Phrase.boardNewGroup, .boardWidgets, .boardAddSite].allSatisfy { add.contains(session.t($0)) })
+        try check("На Главной можно добавить группу, виджет, ссылку или избранное",
+                  [Phrase.boardNewGroup, .boardWidgets, .boardAddSite, .favorite].allSatisfy { add.contains(session.t($0)) })
         session.toggleWidget(.clock)
         await settle()
         try snapshot(window, "HomeClock")
         session.toggleWidget(.week)
         session.toggleWidget(.note)
         await settle()
-        try await click(756, 180, in: window)
+        try await click(756, 180 + (quickBars[.recents]?.height ?? 0), in: window)
         try check("Виджет на Главной открыл заметку", session.boardDraft?.action == .note && session.atHome)
         session.boardDraft?.name = "Выбрать обложку для альбома"
         key(kVK_Return, "\r", true)
@@ -956,6 +1110,36 @@ enum WindowTests {
         try check("Часть сетки видна под группой и не перехватывает панель",
                   window.pointer.frames[.center(mail.id)] != nil &&
                   window.pointer.frames[.center(mail.id)]!.minY > window.pointer.frames[.homeGroup(group)]!.maxY)
+        guard let homeID = session.homePage?.id else { throw Issue("Нет страницы с виджетами") }
+        try check("Длинная страница начинается сверху", window.pointer.scrollAreas[homeID]?.canScrollDown == true &&
+                  window.pointer.scrollAreas[homeID]?.canScrollUp == false)
+        wheel(window, -1)
+        await waitForWindow { window.pointer.scrollAreas[homeID]?.canScrollUp == true }
+        try check("Колесо сначала прокручивает содержимое", session.page == 0 &&
+                  window.pointer.scrollAreas[homeID]?.canScrollUp == true)
+        wheel(window, -60)
+        await waitForWindow { window.pointer.scrollAreas[homeID]?.canScrollDown == false }
+        await settle()
+        try snapshot(window, "HomeBottom")
+        try check("В конце страницы полностью видны все четыре ряда", session.page == 0 &&
+                  window.pointer.scrollAreas[homeID]?.canScrollDown == false &&
+                  grid.allSatisfy { (window.pointer.frames[.center($0)]?.height ?? 0) > 100 })
+        wheel(window, -1)
+        await settle()
+        try check("Следующее движение у нижнего края листает вперёд", session.page == 1)
+        wheel(window, 1)
+        await settle()
+        wheel(window, -1, at: CGPoint(x: 500, y: 610))
+        await settle()
+        try check("Над нижней панелью колесо сразу переключает страницу", session.page == 1)
+        wheel(window, 1)
+        await settle()
+        wheel(window, -4, x: -40, phase: .began)
+        wheel(window, 0, phase: .ended)
+        await settle()
+        try check("Горизонтальный свайп не застревает в списке", session.page == 1)
+        wheel(window, 1)
+        await settle()
         key(kVK_RightArrow, "", false)
         key(kVK_RightArrow, "", false)
         key(kVK_Return, "\r", false)
@@ -1154,10 +1338,85 @@ enum WindowTests {
         try check("⌘Return переходит к значку без запуска и сброса порядка",
                   !session.searching && session.selection == notes.id && requests.isEmpty && session.grid == grid)
 
-        session.go(Layout.home)
-        session.preferences.compactHeader = false
         let hide = session.hide
         session.hide = {}
+        session.preferences.showBoards = true
+        session.go(Layout.home)
+        session.editBoard(.group)
+        session.boardDraft?.name = "Тест"
+        session.saveBoardEditor()
+        session.addHomeShortcut(safari)
+        session.clearSelection()
+        await settle()
+        try snapshot(window, "FeatureWelcome")
+        guard let group = session.homePage?.groups.first?.id,
+              let initialY = window.pointer.frames[.homeGroup(group)]?.minY,
+              let add = pinFrame, let left = quickBars[.favorites], let right = quickBars[.recents]
+        else { throw Issue("Нет общей панели на Главной") }
+        try check("Пустая история отделена от четырёх подсказок, слева можно закрепить приложение",
+                  session.favoriteIDs.isEmpty && session.lastOpenedIDs.isEmpty && session.starterIDs.count == 4 &&
+                  session.starterIDs.first == safari.id &&
+                  left.contains(add) && session.starterIDs.allSatisfy { right.contains(quickButtons[$0] ?? .zero) })
+        try await click(add.midX, add.midY, in: window)
+        await waitForWindow { window.firstResponder is NSTextView }
+        for (code, letter) in zip([kVK_ANSI_S, kVK_ANSI_A, kVK_ANSI_F], "ыфа") {
+            key(code, String(letter), false)
+        }
+        await settle()
+        try snapshot(window, "FeatureFavoritePicker")
+        try check("Кнопка открывает поиск с фокусом в поле ввода",
+                  session.boardDraft?.action == .favorite && session.boardDraft?.name == "ыфа" && session.query.isEmpty)
+        key(kVK_Return, "\r", false)
+        await settle()
+        try check("Return закрепляет Safari без запуска и убирает дубликат из подсказок",
+                  session.boardDraft == nil && session.favoriteIDs == [safari.id] && requests.isEmpty &&
+                  !session.starterIDs.contains(safari.id) && session.starterIDs.count == 4 && session.lastOpenedIDs.isEmpty)
+        guard let plus = pinFrame else { throw Issue("Нет кнопки добавления в избранное") }
+        try await click(plus.midX, plus.midY, in: window)
+        await waitForWindow { window.firstResponder is NSTextView }
+        try check("Уже закреплённые приложения исключены из поиска",
+                  session.boardDraft?.action == .favorite && !session.boardApps(matching: "Safari").contains { $0.id == safari.id })
+        key(kVK_Escape, "", false)
+        await settle()
+        try check("Esc оставляет избранное без изменений", session.boardDraft == nil && session.favoriteIDs == [safari.id])
+        session.history(redo: false)
+        await settle()
+        guard let suggestion = quickButtons[notes.id], session.starterIDs.contains(notes.id) else {
+            throw Issue("Нет подсказки для Заметок")
+        }
+        try await click(suggestion.midX, suggestion.midY, in: window)
+        await settle()
+        try snapshot(window, "FeatureSingle")
+        guard let single = quickBars[.recents], let icon = quickButtons[notes.id],
+              let populatedY = window.pointer.frames[.homeGroup(group)]?.minY else { throw Issue("Нет недавнего значка") }
+        try check("Успешный запуск заменяет подсказку слева от остальных без скачка сетки",
+                  single == right && single.contains(icon) && populatedY == initialY && session.favoriteIDs.isEmpty &&
+                  requests == [notes.url] && session.lastOpenedIDs == [notes.id] && session.starterIDs.count == 3 &&
+                  session.starterIDs.allSatisfy { (quickButtons[$0]?.minX ?? 0) > icon.maxX })
+        let mixed = session.starterIDs
+        for language in [Language.en, .de, .es] {
+            session.preferences.language = language
+            session.preferences.theme = .light
+            await settle()
+            try check("Смешанный ряд и выбор приложений сохраняются — \(language.rawValue)",
+                      session.starterIDs == mixed && session.lastOpenedIDs == [notes.id] &&
+                      mixed.allSatisfy { right.contains(quickButtons[$0] ?? .zero) } && left.contains(pinFrame ?? .zero))
+            if language == .en { try snapshot(window, "FeatureSingleLight") }
+        }
+        session.preferences.language = .ru
+        session.preferences.theme = .dark
+        session.preferences.showRecents = false
+        await settle()
+        try snapshot(window, "FeatureEmpty")
+        try check("При отключении без избранного ряд полностью исчезает",
+                  quickBars.isEmpty && pinFrame == nil && session.starterIDs.isEmpty &&
+                  populatedY - (window.pointer.frames[.homeGroup(group)]?.minY ?? populatedY) == 46)
+        session.preferences.showRecents = true
+        session.history(redo: false)
+        session.history(redo: false)
+        session.preferences.showBoards = false
+        session.preferences.compactHeader = false
+        try check("После проверки группы восстановлена исходная сетка", !session.hasHomeContent && session.grid == grid)
         for name in ["Calendar", "Mail", "Music", "Photos", "Maps", "Notes"] {
             guard let app = catalog.first(where: { $0.englishName == name }) else { throw Issue(name) }
             if name == "Calendar" || name == "Mail" { session.pin(app.id) }
@@ -1169,23 +1428,31 @@ enum WindowTests {
                   session.favoriteIDs.count == 2 && Set(session.lastOpenedIDs).isDisjoint(with: session.favoriteIDs))
         try snapshot(window, "FeatureRecents")
         let second = session.lastOpenedIDs[1]
-        try await click(756, 145, in: window)
+        guard let pins = quickBars[.favorites], let latest = quickBars[.recents],
+              let recentFrame = quickButtons[second] else { throw Issue("Нет кнопок быстрого запуска") }
+        try check("Две половины с разделителем на всю ширину, история заменила все подсказки",
+                  latest.minX - pins.maxX == 1 && pins.minX == 32 && latest.maxX == window.frame.width - 32 &&
+                  abs(pins.width - latest.width) <= 1 && session.starterIDs.isEmpty &&
+                  session.lastOpenedIDs.allSatisfy { latest.contains(quickButtons[$0] ?? .zero) })
+        try await click(recentFrame.midX, recentFrame.midY, in: window)
         try check("Нажатие на недавнее открывает выбранное приложение и передвигает его в начало",
-                  requests.count == 7 && requests.last == session.apps[second]?.url &&
+                  requests.count == 8 && requests.last == session.apps[second]?.url &&
                   session.lastOpenedIDs.first == second && session.grid == grid)
         let favorites = session.favoriteIDs
         let recent = session.lastOpenedIDs
         for id in favorites { session.pin(id) }
         await settle()
         try snapshot(window, "FeatureRecentsOnly")
-        try check("Недавние доступны и без избранного", session.lastOpenedIDs == recent && session.favoriteIDs.isEmpty)
+        try check("После снятия всех звёздок остаётся кнопка добавления и недавние не двигаются",
+                  session.lastOpenedIDs == recent && session.favoriteIDs.isEmpty && pinFrame != nil &&
+                  quickBars[.favorites] == pins && quickBars[.recents] == latest)
         for id in favorites { session.pin(id) }
         session.toggleWidget(.disks)
         await settle()
         try snapshot(window, "FeatureDisk")
         try await click(612, 220, in: window)
         try check("Карточка открывает в Finder только выбранный тестовый том",
-                  revealedDisks.map(\.path) == ["/Volumes/Studio SSD"] && requests.count == 7)
+                  revealedDisks.map(\.path) == ["/Volumes/Studio SSD"] && requests.count == 8)
         if !window.isKeyWindow {
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
@@ -1258,14 +1525,29 @@ enum WindowTests {
         try check("Избранное, виджеты и сетка остались", session.favoriteIDs.count == 2 &&
                   session.homePage == previous && session.grid == grid)
         try check("После отключения «Недавних» порядок избранного сохранён", session.favoriteIDs == favorites)
+        try check("Отдельное избранное не растягивается", quickBars[.recents] == nil &&
+                  (quickBars[.favorites]?.width ?? .infinity) < pins.width && pinFrame != nil)
         session.hide = hide
         session.preferences.showRecents = true
+        let more = catalog.map(\.id).filter { !favorites.contains($0) && !recent.contains($0) }.prefix(16)
+        for id in more.prefix(4) { session.pin(id) }
+        await settle()
+        try check("Шесть избранных и кнопка добавления помещаются до разделителя",
+                  session.favoriteIDs.count == 6 && pins.contains(pinFrame ?? .zero) &&
+                  session.favoriteIDs.allSatisfy { pins.contains(quickButtons[$0] ?? .zero) })
+        for id in more.dropFirst(4) { session.pin(id) }
+        await settle()
+        try snapshot(window, "FeatureManyPins")
+        try check("При переполнении избранного все недавние помещаются в окне",
+                  session.favoriteIDs.count == 18 && quickBars[.favorites] != nil &&
+                  (quickBars[.recents]?.maxX ?? .infinity) <= window.frame.width - 32)
+        for id in more { session.pin(id) }
         session.query = "ыфа"
         await settle()
         key(kVK_Return, "\r", false)
         await settle()
         try check("Return открывает только Safari и скрывает окно",
-                  requests.count == 8 && requests.last == safari.url && session.lastOpenedIDs.first == safari.id && !window.isVisible)
+                  requests.count == 9 && requests.last == safari.url && session.lastOpenedIDs.first == safari.id && !window.isVisible)
     }
 
     static func run(_ delegate: AppDelegate) async {

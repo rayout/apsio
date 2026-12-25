@@ -53,13 +53,13 @@ struct BoardState {
 @MainActor
 final class BoardDraft: ObservableObject, Identifiable {
     enum Action: Equatable {
-        case page, group, website, application, note, deletePage, deleteGroup, widgetHelp
+        case page, group, website, application, favorite, note, deletePage, deleteGroup, widgetHelp
     }
 
     let id = UUID()
     let action: Action
-    let page: UUID
-    @Published var group: UUID
+    let page: UUID?
+    @Published var group: UUID?
     let target: UUID?
     @Published var name = ""
     @Published var address = "" {
@@ -78,6 +78,15 @@ final class BoardDraft: ObservableObject, Identifiable {
     @Published var loading = false
     private var task: Task<Void, Never>?
 
+    // The Favorites picker reuses the app search without creating a Home page or a group.
+    private init() {
+        action = .favorite
+        page = nil
+        target = nil
+    }
+
+    static func favoritePicker() -> BoardDraft { BoardDraft() }
+
     init(_ action: Action, page: BoardPage, group: UUID?, target: UUID?) {
         self.action = action
         self.page = page.id
@@ -95,7 +104,7 @@ final class BoardDraft: ObservableObject, Identifiable {
                 address = site.address
                 picture = site.picture
             }
-        case .application, .widgetHelp: break
+        case .application, .favorite, .widgetHelp: break
         }
     }
 
@@ -290,6 +299,11 @@ extension Session {
     }
 
     func editBoard(_ action: BoardDraft.Action, group: UUID? = nil, target: UUID? = nil, url: URL? = nil) {
+        if action == .favorite {
+            guard !readOnly, !modal, !searching, !onBoard else { return }
+            boardDraft = .favoritePicker()
+            return
+        }
         guard (onBoard || atHome), canEditSurface, !modal else { return }
         if atHome {
             guard action != .page && action != .deletePage else { return }
@@ -322,12 +336,27 @@ extension Session {
 
     func boardApps(matching term: String) -> [Installed] {
         let filter = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !filter.isEmpty else { return sorted }
-        return appIndex.results(for: filter, folders: [], label: label).ids.compactMap { apps[$0] }
+        let results = filter.isEmpty ? sorted :
+            appIndex.results(for: filter, folders: [], label: label).ids.compactMap { apps[$0] }
+        guard boardDraft?.action == .favorite else { return results }
+        let pinned = Set(favoriteIDs)
+        return results.filter { !pinned.contains($0.id) && (!filter.isEmpty || path(to: $0.id).first != Layout.rare) }
     }
 
     func saveBoardEditor(app: Installed? = nil) {
-        guard let draft = boardDraft, draft.page == surfacePage?.id, !draft.loading else { return }
+        guard let draft = boardDraft, !draft.loading else { return }
+        if draft.action == .favorite {
+            guard !readOnly else { draft.problem = .lockedHint; return }
+            let candidates = boardApps(matching: draft.name)
+            guard let choice = app ?? candidates.first, candidates.contains(where: { $0.id == choice.id }) else {
+                draft.problem = .noResults
+                return
+            }
+            if pin(choice.id) { cancelBoardEditor() }
+            else { draft.problem = notice?.key ?? .saveFailed }
+            return
+        }
+        guard let group = draft.group, draft.page == surfacePage?.id else { return }
         if draft.action == .widgetHelp { cancelBoardEditor(); return }
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let newID = UUID()
@@ -338,7 +367,7 @@ extension Session {
                 guard !name.isEmpty, name.count <= 64 else { throw Issue(.boardNameError) }
             }
             switch draft.action {
-            case .widgetHelp: return
+            case .widgetHelp, .favorite: return
             case .page:
                 try checkName()
                 if draft.target != nil {
@@ -363,7 +392,7 @@ extension Session {
                 guard let choice = app ?? boardApps(matching: name).first, apps[choice.id] != nil else {
                     throw Issue(.noResults)
                 }
-                try page.add(BoardItem(id: newID, target: .app(BoardApp(choice))), to: draft.group, catalog: apps)
+                try page.add(BoardItem(id: newID, target: .app(BoardApp(choice))), to: group, catalog: apps)
                 reveal = newID
             case .website:
                 let link = try BoardSite(name: name, address: draft.address, picture: draft.picture)
@@ -372,12 +401,12 @@ extension Session {
                     guard pos.page == index else { throw Issue(.layoutChanged) }
                     var item = page.groups[pos.group].items.remove(at: pos.item)
                     item.target = .site(link)
-                    let g = try page.groupIndex(draft.group)
+                    let g = try page.groupIndex(group)
                     if g == pos.group { page.groups[g].items.insert(item, at: pos.item) }
                     else { page.groups[g].items.append(item) }
                     reveal = id
                 } else {
-                    try page.add(BoardItem(id: newID, target: .site(link)), to: draft.group)
+                    try page.add(BoardItem(id: newID, target: .site(link)), to: group)
                     reveal = newID
                 }
             case .deleteGroup:

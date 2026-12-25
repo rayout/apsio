@@ -30,31 +30,69 @@ private struct BoardCanvas: View {
     let page: BoardPage
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    if !page.widgets.isEmpty {
-                        BoardWidgets(session: session, page: page)
-                            .padding(.horizontal, 3).padding(.bottom, 3)
+        GeometryReader { proxy in
+            let viewport = proxy.frame(in: .named("ApsioGrid"))
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 15) {
+                        if !page.widgets.isEmpty {
+                            BoardWidgets(session: session, page: page)
+                                .padding(.horizontal, 3).padding(.bottom, 3)
+                        }
+                        ForEach(page.groups) { group in
+                            BoardSection(session: session, page: page, group: group).id(group.id)
+                        }
                     }
-                    ForEach(page.groups) { group in
-                        BoardSection(session: session, page: page, group: group).id(group.id)
-                    }
+                    .padding(.vertical, 3)
+                    .pageScrollArea(page.id, in: viewport)
                 }
-                .padding(.vertical, 3)
-            }
-            .onChange(of: session.boardCursor, initial: true) { _, id in
-                if let id { reader.scrollTo(id) }
-            }
-            .onChange(of: page.groups.count) { old, new in
-                if new > old, let id = page.groups.last?.id { reader.scrollTo(id, anchor: .bottom) }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: session.boardCursor, initial: true) { _, id in
+                    if let id { reader.scrollTo(id) }
+                }
+                .onChange(of: page.groups.count) { old, new in
+                    if new > old, let id = page.groups.last?.id { reader.scrollTo(id, anchor: .bottom) }
+                }
             }
         }
     }
 }
 
-/// Home keeps its normal page capacity and manual icon slots, even on a short screen.
-/// Only pages with user-added content need a vertical scroll view.
+/// Measure the extras at their natural height, then give remaining space to the
+/// existing icon slots. Overflow only when the rows would become hard to read.
+private struct HomeLayout: SwiftUI.Layout {
+    let viewport: CGSize
+    let minimumGrid: CGFloat
+    let rows: Int
+    let occupiedRows: Int
+
+    private func heights(_ subviews: Subviews) -> (top: CGFloat, grid: CGFloat, content: CGFloat) {
+        let top = subviews[0].sizeThatFits(.init(width: viewport.width, height: nil)).height.rounded(.up)
+        guard subviews.count == 2 else { return (top, 0, top) }
+        let remaining = viewport.height - top
+        if remaining >= minimumGrid { return (top, remaining, viewport.height) }
+        // At the bottom, one full grid should fit exactly. Size all slots as on a
+        // regular page but do not require scrolling past unused trailing rows.
+        let occupied = (viewport.height * CGFloat(occupiedRows) / CGFloat(rows)).rounded(.up)
+        return (top, viewport.height, max(viewport.height, top + occupied))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let result = heights(subviews)
+        return CGSize(width: viewport.width, height: result.content)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = heights(subviews)
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: .init(width: bounds.width, height: result.top))
+        if subviews.count == 2 {
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + result.top), anchor: .topLeading,
+                              proposal: .init(width: bounds.width, height: result.grid))
+        }
+    }
+}
+
 struct HomeGrid: View {
     @ObservedObject var session: Session
     @ObservedObject var cursor: Session.Cursor
@@ -65,44 +103,49 @@ struct HomeGrid: View {
         GeometryReader { proxy in
             let viewport = proxy.frame(in: .named("ApsioGrid"))
             let rows = session.rows
-            let gridHeight = max(proxy.size.height, CGFloat(rows) * (session.preferences.iconSize + 33))
+            let minimum = min(session.preferences.showLabels ? 60.0 : 48.0, viewport.height / CGFloat(rows) * 0.8)
+            let occupiedRows = (session.grid.count + session.columns - 1) / session.columns
+            let hasGrid = occupiedRows > 0
             ScrollViewReader { reader in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 15) {
-                        if !page.widgets.isEmpty {
-                            BoardWidgets(session: session, page: page)
-                                .padding(.horizontal, 3).padding(.bottom, 3)
-                        }
-                        if page.hasHomeGroups {
-                            ForEach(page.groups) { group in
-                                BoardSection(session: session, page: page, group: group)
-                                    .gridTarget(.homeGroup(group.id), within: viewport)
-                                    .id(group.id)
+                    HomeLayout(viewport: proxy.size, minimumGrid: minimum * CGFloat(rows),
+                               rows: rows, occupiedRows: occupiedRows) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !page.widgets.isEmpty {
+                                BoardWidgets(session: session, page: page)
+                                    .padding(.horizontal, 3)
                             }
-                        }
-                        if !session.grid.isEmpty {
-                            VStack(spacing: 5) {
-                                if page.hasHomeGroups {
-                                    HStack(spacing: 10) {
-                                        Text(session.t(.homeApps)).font(.system(size: 16, weight: .semibold))
-                                        Rectangle().fill(Theme.line).frame(height: 1)
-                                    }
-                                    .padding(.horizontal, 6).frame(height: 28)
+                            if page.hasHomeGroups {
+                                ForEach(page.groups) { group in
+                                    BoardSection(session: session, page: page, group: group, home: true)
+                                        .gridTarget(.homeGroup(group.id), within: viewport)
+                                        .id(group.id)
                                 }
-                                ApplicationGrid(session: session, viewport: viewport)
-                                    .frame(height: gridHeight)
-                                    .background {
-                                        VStack(spacing: 0) {
-                                            ForEach(0..<rows, id: \.self) { i in
-                                                Color.clear.frame(height: gridHeight / CGFloat(rows)).id(Anchor.row(i))
-                                            }
-                                        }.allowsHitTesting(false)
-                                    }
+                                if hasGrid {
+                                    Rectangle().fill(Theme.line).frame(height: 1)
+                                        .padding(.horizontal, 6)
+                                }
                             }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 3).padding(.bottom, 6)
+                        .id(Anchor.top)
+                        if hasGrid {
+                            ApplicationGrid(session: session, viewport: viewport)
+                                .background {
+                                    VStack(spacing: 0) {
+                                        ForEach(0..<rows, id: \.self) { i in
+                                            Color.clear.id(Anchor.row(i))
+                                        }
+                                    }.allowsHitTesting(false)
+                                }
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel(session.t(.homeApps))
                         }
                     }
-                    .padding(.vertical, 3).id(Anchor.top)
+                    .pageScrollArea(page.id, in: viewport)
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: session.page) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
                 .onChange(of: session.presentation) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
                 .onChange(of: session.boardCursor, initial: true) { _, id in
@@ -126,46 +169,85 @@ private struct BoardSection: View {
     @ObservedObject var session: Session
     let page: BoardPage
     let group: BoardGroup
+    var home = false
 
     var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 10) {
-                Text(session.groupTitle(group)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                    .truncationMode(.middle).layoutPriority(1)
-                Rectangle().fill(Theme.line).frame(height: 1)
-                if session.canEditSurface {
-                    Menu {
-                        BoardAddItems(session: session, group: group.id)
-                    } label: { actionIcon("plus") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .accessibilityLabel(session.t(.boardAdd) + " · " + session.groupTitle(group))
-                    .help(session.t(.boardAdd))
-                    Menu {
-                        groupActions
-                    } label: { actionIcon("ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .accessibilityLabel(session.t(.actions) + " · " + session.groupTitle(group))
-                    .help(session.t(.actions))
-                }
-            }
-            .frame(height: 28).padding(.horizontal, 6)
-            .contextMenu { if session.canEditSurface { groupActions } }
-            if group.items.isEmpty {
-                emptyGroup
+        Group {
+            if home && group.items.count <= 3 {
+                inlineGroup
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 32), spacing: 0),
-                                         count: session.columns), spacing: 4) {
-                    ForEach(group.items) { item in
-                        BoardShortcut(session: session, item: item, group: group.id)
-                            .id(item.id)
+                VStack(spacing: home ? 1 : 5) {
+                    HStack(spacing: 10) {
+                        title
+                        Rectangle().fill(Theme.line).frame(height: 1)
+                        controls
+                    }
+                    .frame(height: 28).padding(.horizontal, 6)
+                    .contextMenu { if session.canEditSurface { groupActions } }
+                    if group.items.isEmpty {
+                        emptyGroup
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 32), spacing: 0),
+                                                 count: session.columns), spacing: 4) {
+                            ForEach(group.items) { item in
+                                BoardShortcut(session: session, item: item, group: group.id,
+                                              style: home ? .compact : .regular)
+                                    .id(item.id)
+                            }
+                        }
                     }
                 }
+                .padding(.bottom, home ? 0 : 6)
             }
         }
-        .padding(.bottom, 6)
         .background(session.hovering == .homeGroup(group.id) ? session.tint.opacity(0.13) : .clear,
                     in: RoundedRectangle(cornerRadius: 16))
         .modifier(BoardDrop(session: session, group: group.id, anchor: nil))
+    }
+
+    private var title: some View {
+        Text(session.groupTitle(group))
+            .font(.system(size: home ? 14 : 16, weight: .semibold)).lineLimit(1)
+            .truncationMode(.middle).layoutPriority(1)
+            .help(session.groupTitle(group))
+    }
+
+    private var inlineGroup: some View {
+        HStack(spacing: 10) {
+            title
+                .frame(maxWidth: 150, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                .contextMenu { if session.canEditSurface { groupActions } }
+            Rectangle().fill(Theme.line).frame(width: 1, height: 23)
+            if group.items.isEmpty {
+                emptyGroup
+            } else {
+                ForEach(group.items) { item in
+                    BoardShortcut(session: session, item: item, group: group.id, style: .inline)
+                        .id(item.id)
+                }
+            }
+            Spacer(minLength: 0)
+            controls
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 52)
+    }
+
+    @ViewBuilder private var controls: some View {
+        if session.canEditSurface {
+            Menu {
+                BoardAddItems(session: session, group: group.id)
+            } label: { actionIcon("plus") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(session.t(.boardAdd) + " · " + session.groupTitle(group))
+            .help(session.t(.boardAdd))
+            Menu {
+                groupActions
+            } label: { actionIcon("ellipsis") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel(session.t(.actions) + " · " + session.groupTitle(group))
+            .help(session.t(.actions))
+        }
     }
 
     private func actionIcon(_ symbol: String) -> some View {
@@ -193,7 +275,9 @@ private struct BoardSection: View {
     private var emptyGroup: some View {
         VStack(spacing: 15) {
             if session.canEditSurface {
-                Text(session.t(.boardEmpty)).foregroundStyle(Theme.muted).font(.system(size: 14))
+                if !home {
+                    Text(session.t(.boardEmpty)).foregroundStyle(Theme.muted).font(.system(size: 14))
+                }
                 HStack(spacing: 10) {
                     Button { session.editBoard(.website, group: group.id) } label: {
                         Label(session.t(.boardAddSite), systemImage: "globe").foregroundStyle(Theme.base)
@@ -210,7 +294,7 @@ private struct BoardSection: View {
                 Text(session.t(.empty)).foregroundStyle(Theme.muted)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 128)
+        .frame(maxWidth: .infinity, minHeight: home ? 44 : 128)
         .background(Theme.surface.opacity(0.025), in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
@@ -220,9 +304,11 @@ private struct BoardSection: View {
 }
 
 private struct BoardShortcut: View {
+    enum Style { case regular, compact, inline }
     @ObservedObject var session: Session
     let item: BoardItem
     let group: UUID
+    var style: Style = .regular
 
     private var app: Installed? {
         guard case .app(let bookmark) = item.target else { return nil }
@@ -242,21 +328,24 @@ private struct BoardShortcut: View {
     }
 
     var body: some View {
-        let side = CGFloat(session.preferences.iconSize)
+        let inline = style == .inline
+        let side = min(CGFloat(session.preferences.iconSize), inline ? 42 : (style == .compact ? 54 : .infinity))
+        let layout = inline ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 0))
         let selected = session.boardCursor == item.id
         Button { session.activateShortcut(item.id) } label: {
-            VStack(spacing: 0) {
+            layout {
                 symbol(side)
                     .frame(width: side, height: side)
                     .shadow(color: .black.opacity(0.2), radius: 3, y: 2)
                 if session.preferences.showLabels {
                     Text(name).font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1).minimumScaleFactor(0.86).padding(.horizontal, 3)
-                        .frame(maxWidth: .infinity, minHeight: 18)
+                        .frame(maxWidth: inline ? nil : .infinity, minHeight: 18)
                 }
             }
             .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, inline ? 5 : 0)
+            .frame(maxWidth: inline ? nil : .infinity)
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(Press(fill: selected ? session.tint.opacity(0.12) : .clear,

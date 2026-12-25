@@ -175,7 +175,9 @@
 "favorites" = "Favorites";
 "recents" = "Recents";
 "showRecents" = "Show recent apps";
-"recentsHint" = "Up to four apps last opened through Apsio on Home. Excludes Favorites and Rarely Used.";
+"recentsHint" = "The last four apps opened through Apsio gradually replace suggestions on Home. Excludes Favorites and Rarely Used.";
+"recentsEmpty" = "Open an app through Apsio";
+"starterApp" = "%@ · Suggested by Apsio";
 "selectedCount" = "Selected  %@";
 "clearMarks" = "Clear selection";
 "select" = "Select";

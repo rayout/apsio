@@ -2,13 +2,13 @@
 
 A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.0) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.3) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
 ## Getting started
 
-Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.7.0/Apsio-0.7.0-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.0/Apsio-0.7.0-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
+Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.7.3/Apsio-0.7.3-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.3/Apsio-0.7.3-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
 
 Both downloads contain the same app for Apple silicon and Intel. This build is ad hoc signed and hasn’t been notarized by Apple. macOS may block an app downloaded from the internet. You can [build it on your Mac](#build-from-source) with Apple’s Command Line Tools.
 
@@ -34,7 +34,9 @@ Click anywhere on the back arrow or the folder title to go up one level. When yo
 
 If you left the keyboard in Russian, try typing **ыфа** to find Safari. In the other direction, **pfv** finds Заметки (Notes). From the second character, Apsio also checks the same keys on the other layout. It keeps your text and keyboard settings intact. A badge shows the matching spelling. Press **Return** to open the result or **⌘Return** to locate it.
 
-**Recents** on Home shows up to four distinct apps you last opened successfully through Apsio. Favorites and apps filed under Rarely Used stay out of the list. Click an icon to open it again. Turn off **Settings → Grid → Show recent apps** to hide the row without changing the saved grid, favorites or dates used by other features.
+On Home, **Favorites** and **Recents** share one bar. Click **+ Add App** on the left, search and press Return to pin the first match without launching it. Once you have a favorite, use **+** beside the icons. The main **Add → Add to Favorites** menu and the context menu on an app work too.
+
+**Recents** shows up to four distinct apps opened successfully through Apsio, newest first. Available built-in Mac apps fill unused spots under **Suggestions**. They never count as launches until you open them. Both lists on the right exclude favorites and apps in Rarely Used. Disable **Settings → Grid → Show recent apps** to hide both lists and keep your favorites, grid and saved history.
 
 ### Groups and widgets
 
@@ -42,7 +44,9 @@ Choose **Home → Add → Widgets** for a clock, the current week, a note or **D
 
 **Disks** shows free space and total capacity on Home or a board. Automatic mode prefers an external drive, then the startup disk. Click the name to choose a specific volume for this page. The card waits for that volume if it disconnects. Click the capacity to open it in Finder. Eligible external drives have an eject button with a confirmation prompt. Apsio never forces an eject.
 
-Each Home page starts with its usual grid. Scroll vertically for additional rows and use the arrows in the footer to turn pages. **Add → Hide Widgets and Groups** hides these additions across Home and removes their websites from search. Show them again from the same menu. These controls work with the Boards tab turned off.
+Home fits small groups and the grid in the same window. Up to three shortcuts sit beside their group name. The grid keeps its rows, columns and app order.
+
+Scroll to turn pages. On a tall page, scroll to the edge first, then scroll again to turn the page. A horizontal swipe or a wheel turn over the header or footer switches pages directly. **Add → Hide Widgets and Groups** hides these additions across Home and removes their websites from search. Show them again from the same menu. These controls work with the Boards tab turned off.
 
 [Home with widgets and a group](docs/assets/home.jpg) · [Home order settings](docs/assets/order.jpg)
 
@@ -135,7 +139,7 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.7.0-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.7.3-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
 
@@ -150,7 +154,7 @@ Use `./test.sh --features` for keyboard layout matching, Recents, disk selection
 
 Run `./benchmark.sh` to measure search and layout operations on synthetic catalogs of 250 and 1,000 apps. Use `./benchmark.sh --window` in a desktop session to also measure a real window with built-in apps and motion turned off. It uses a temporary layout and reports the process footprint in MiB. The first display time includes catalog discovery and the initial layer commit, excluding process startup. The final pressure check calls Apsio’s own cleanup handler without inducing system memory pressure.
 
-Run `./test.sh --reopen` to check repeat macOS open requests from one or two copies. Run `./test.sh --editor-focus` to verify that the first keystroke reaches each editor without a click. Run `./test.sh --home-window` to check the folder title in both headers, menus, dragging into a group, search, keyboard scrolling and the launch frequency picker. Captures go to `.build/Home*.png`.
+Run `./test.sh --reopen` to check repeat macOS open requests from one or two copies. Run `./test.sh --editor-focus` to verify that the first keystroke reaches each editor without a click. Run `./test.sh --home-window` to check the folder title in both headers, menus, dragging into a group, search, wheel and trackpad input, scrolling with the keyboard and the launch frequency picker. Captures go to `.build/Home*.png`.
 
 Run `./test.sh --boards` for Home and board model tests and `./test.sh --board-window` for isolated clicks, keyboard navigation, drops and a cold restart. The latter saves window captures as `.build/Boards*.png`. Both checks work offline and intercept open requests. Add `--board-favicons` after `--board-window` to explicitly test icon downloads from Apple Developer and GitHub.
 

@@ -10,6 +10,9 @@ struct BoardAddMenu: View {
                 Button(action: session.createFolder) {
                     Label(session.t(.newFolder), systemImage: "folder.badge.plus")
                 }
+                Button { session.editBoard(.favorite) } label: {
+                    Label(session.t(.favorite), systemImage: "star")
+                }
                 Divider()
                 if session.preferences.hideHomeExtras {
                     Button(session.t(.homeShow)) { session.preferences.hideHomeExtras = false }

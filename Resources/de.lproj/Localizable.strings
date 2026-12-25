@@ -175,7 +175,9 @@
 "favorites" = "Favoriten";
 "recents" = "Zuletzt";
 "showRecents" = "Zuletzt geöffnete Apps anzeigen";
-"recentsHint" = "Auf der Startseite erscheinen bis zu vier über Apsio geöffnete Apps. Favoriten und selten genutzte Apps sind ausgenommen.";
+"recentsHint" = "Auf der Startseite ersetzen die letzten vier über Apsio geöffneten Apps nach und nach die Vorschläge. Favoriten und selten genutzte Apps sind ausgenommen.";
+"recentsEmpty" = "Öffne eine App über Apsio";
+"starterApp" = "%@ · Von Apsio vorgeschlagen";
 "selectedCount" = "Ausgewählt  %@";
 "clearMarks" = "Auswahl aufheben";
 "select" = "Auswählen";

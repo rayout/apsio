@@ -102,7 +102,82 @@ extension CoreTests {
                   !cold.lastOpenedIDs.contains(notes.id))
         cold.load(catalog)
         try check("При удалении запущенной копии подмена запрещена", !cold.lastOpenedIDs.contains(notes.id))
+        try quickStripTests(in: directory.appendingPathComponent("quick-strip"))
         try await diskTests(in: directory.appendingPathComponent("disks"), apps: catalog)
+    }
+
+    private static func quickStripTests(in directory: URL) throws {
+        let store = Store(directory: directory)
+        func system(_ name: String, _ bundle: String, root: String = "/System/Applications") -> Installed {
+            Installed(url: URL(fileURLWithPath: "\(root)/\(name).app"), bundle: "com.apple." + bundle, name: name)
+        }
+        let safari = system("Safari", "Safari", root: "/Applications")
+        let notes = system("Notes", "Notes"), calendar = system("Calendar", "iCal")
+        let calculator = system("Calculator", "calculator"), maps = system("Maps", "Maps")
+        let music = system("Music", "Music"), other = system("Clock", "clock")
+        let apps = [other, maps, calculator, calendar, music, safari, notes]
+        var success = false
+        var launches = [String]()
+        var prefs = Preferences()
+        prefs.popularityDays = 7
+        prefs.hideHomeExtras = true
+        let s = Session(store: store, catalog: apps, preferences: prefs) { app, done in
+            launches.append(app.id)
+            done(success)
+        }
+        let first = [safari.id, notes.id, calendar.id, calculator.id]
+        try check("Первые подсказки не создают историю или статистику",
+                  s.starterIDs == first && s.lastOpenedIDs.isEmpty && first.allSatisfy { s.launchCount($0) == 0 })
+        s.editBoard(.favorite)
+        s.boardDraft?.name = "ыфа"
+        s.saveBoardEditor()
+        try check("Выбор избранного работает при скрытых группах, не создавая доску или запуск",
+                  launches.isEmpty && !s.hasHomeContent && s.favoriteIDs == [safari.id] &&
+                  s.starterIDs == [notes.id, calendar.id, calculator.id, music.id])
+        s.editBoard(.favorite)
+        s.saveBoardEditor(app: safari)
+        try check("Устаревший выбор не снимает звёздочку", s.favoriteIDs == [safari.id] && s.boardDraft?.problem == .noResults)
+        s.cancelBoardEditor()
+        s.preferences.desktop.locked = true
+        s.editBoard(.favorite)
+        try check("Блокировка защищает избранное", s.boardDraft == nil)
+        s.preferences.desktop.locked = false
+        s.history(redo: false)
+        s.activate(notes.id)
+        try check("Отмена закрепления и неудачное открытие сохраняют подсказки",
+                  s.starterIDs == first && s.lastOpenedIDs.isEmpty && s.launchCount(notes.id) == 0)
+        success = true
+        s.activate(notes.id)
+        s.activate(other.id)
+        s.activate(notes.id)
+        try check("Недавние и подсказки занимают четыре места без дублей",
+                  s.lastOpenedIDs == [notes.id, other.id] && s.starterIDs == [safari.id, calendar.id] &&
+                  s.launchCount(notes.id) == 2 && s.launchCount(safari.id) == 0)
+        s.preferences.language = .de
+        let cold = Session(store: store, catalog: apps.reversed(), preferences: s.preferences) { _, done in done(true) }
+        try check("Язык и перезапуск не меняют реальные открытия и подсказки",
+                  cold.lastOpenedIDs == s.lastOpenedIDs && cold.starterIDs == s.starterIDs)
+        cold.preferences.showRecents = false
+        try check("Настройка выключает обе части недавних", cold.starterIDs.isEmpty && cold.lastOpenedIDs.isEmpty)
+        cold.preferences.showRecents = true
+        cold.preferences.popularityDays = 0
+        cold.begin(.create(parent: Layout.home, items: [safari.id]))
+        cold.draft = "Скрытые"
+        cold.submit()
+        guard let folder = cold.selection else { throw Issue("Нет тестовой папки") }
+        cold.move(folder, into: Layout.rare)
+        try check("Подсказки исключают вложенные значки из «Редко»",
+                  cold.starterIDs == [calendar.id, calculator.id])
+        cold.load(apps + [system("Calendar", "iCal", root: "/Other")])
+        try check("Неоднозначные копии исключены из подсказок", cold.starterIDs == [calculator.id, music.id])
+        cold.load([notes, other, system("Music", "Music", root: "/Other")])
+        try check("Нет подстановки посторонних приложений или копий из других папок",
+                  cold.starterIDs.isEmpty && cold.lastOpenedIDs == [notes.id, other.id])
+        cold.load(apps)
+        cold.activate(music.id)
+        cold.activate(calendar.id)
+        try check("Четыре запуска полностью заменяют подсказки",
+                  cold.starterIDs.isEmpty && cold.lastOpenedIDs == [calendar.id, music.id, notes.id, other.id])
     }
 
     private static func diskTests(in directory: URL, apps: [Installed]) async throws {

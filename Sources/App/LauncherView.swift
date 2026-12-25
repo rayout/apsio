@@ -18,7 +18,7 @@ struct LauncherView: View {
                     SmartBar(session: session).frame(height: 40)
                 }
                 if !session.searching && !session.onBoard &&
-                    (!session.favoriteIDs.isEmpty || (session.atHome && !session.lastOpenedIDs.isEmpty)) {
+                    (!session.favoriteIDs.isEmpty || (session.atHome && session.preferences.showRecents)) {
                     QuickStrip(session: session).frame(height: 46)
                 }
                 Color.clear.frame(height: 9)
@@ -579,63 +579,118 @@ private struct PageMenu: View {
 
 private struct QuickStrip: View {
     @ObservedObject var session: Session
+    private let iconSide: CGFloat = 37
+    private let spacing: CGFloat = 6
 
     var body: some View {
         GeometryReader { proxy in
-            let favorites = session.favoriteIDs
-            let recent = session.atHome ? session.lastOpenedIDs : []
-            // Reserve all four slots as soon as the first app appears, so pins
-            // don't keep moving while the history fills up.
-            let limit = recent.isEmpty ? 14 : min(14, max(1, Int((proxy.size.width - 376) / 46)))
-            let labels = !recent.isEmpty && !session.preferences.compactHeader && favorites.count <= limit - 3
-            HStack(spacing: 9) {
-                if !favorites.isEmpty {
-                    heading(.favorites, symbol: "star.fill", showText: labels)
-                    ForEach(favorites.prefix(limit), id: \.self) { id in
-                        shortcut(id, pinned: true)
-                    }
-                    if favorites.count > limit {
-                        Menu("+\(favorites.count - limit)") {
-                            ForEach(favorites.dropFirst(limit), id: \.self) { id in
-                                Button(session.label(id)) { session.activate(id) }
-                            }
-                        }.fixedSize()
-                    }
+            let paired = session.atHome && session.preferences.showRecents
+            let width = proxy.size.width
+            let leftWidth = paired ? floor((width - 1) / 2) : width
+            let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+            HStack(spacing: 0) {
+                favorites(width: leftWidth)
+                    .frame(width: paired ? leftWidth : nil, alignment: .leading)
+                    .modifier(StripBounds(section: .favorites))
+                if paired {
+                    Rectangle().fill(Theme.surface.opacity(0.17)).frame(width: 1, height: 26)
+                    recents
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(StripBounds(section: .recents))
                 }
-                if !favorites.isEmpty && !recent.isEmpty {
-                    Spacer(minLength: 0)
-                    Rectangle().fill(Theme.line).frame(width: 1, height: 22)
-                    Spacer(minLength: 0)
-                }
-                if !recent.isEmpty {
-                    heading(.recents, symbol: "clock.arrow.circlepath", showText: labels)
-                        .help(session.t(.recentsHint))
-                    ForEach(recent, id: \.self) { id in
-                        shortcut(id, pinned: false)
-                    }
-                }
-                if favorites.isEmpty || recent.isEmpty { Spacer(minLength: 0) }
             }
-            .padding(.horizontal, 13).frame(height: 46)
-            .background(session.tint.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+            .background(session.tint.opacity(0.055), in: shape)
+            .overlay(shape.strokeBorder(session.tint.opacity(0.12)).allowsHitTesting(false))
         }
     }
 
-    private func heading(_ title: Phrase, symbol: String, showText: Bool) -> some View {
+    private func heading(_ title: Phrase, symbol: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).foregroundStyle(session.tint)
-            if showText { Text(session.t(title)).foregroundStyle(Theme.muted).lineLimit(1) }
+            Text(session.t(title)).foregroundStyle(Theme.text)
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
         .accessibilityElement(children: .ignore).accessibilityLabel(session.t(title))
+        .help(session.t(title == .favorites ? .favorites : .recentsHint))
     }
 
-    @ViewBuilder private func shortcut(_ id: String, pinned: Bool) -> some View {
-        if let app = session.apps[id] {
-            Button { session.activate(id) } label: {
-                Image(nsImage: Icons.image(app)).resizable().frame(width: 37, height: 37)
+    private func favorites(width: CGFloat) -> some View {
+        let ids = session.favoriteIDs
+        // Reserve the title, the add button and, only on overflow, a menu for the rest.
+        let capacity = max(1, Int((width - 164) / (iconSide + spacing)))
+        let limit = ids.count > capacity ? max(1, capacity - 2) : capacity
+        return HStack(spacing: spacing) {
+            heading(.favorites, symbol: "star.fill").padding(.trailing, 5)
+            ForEach(ids.prefix(limit), id: \.self) { id in
+                shortcut(id, pinned: true)
             }
-            .buttonStyle(Press()).help(app.name).accessibilityLabel(app.name)
+            if ids.count > limit {
+                Menu("+\(ids.count - limit)") {
+                    ForEach(ids.dropFirst(limit), id: \.self) { id in
+                        Button(session.label(id)) { session.activate(id) }
+                    }
+                }.fixedSize()
+            }
+            addFavorite(expanded: ids.isEmpty)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+    }
+
+    private func addFavorite(expanded: Bool) -> some View {
+        Button { session.editBoard(.favorite) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: session.readOnly ? "lock" : "plus")
+                if expanded { Text(session.t(.boardAddApp)) }
+            }
+            .font(.system(size: 12, weight: .medium)).lineLimit(1)
+            .foregroundStyle(session.tint)
+            .padding(.horizontal, expanded ? 10 : 0)
+            .frame(minWidth: 29, minHeight: 29)
+        }
+        .buttonStyle(Press(fill: session.tint.opacity(0.09), radius: 9, border: session.tint.opacity(0.17)))
+        .disabled(session.readOnly)
+        .help(session.t(session.readOnly ? .lockedHint : .favorite))
+        .accessibilityLabel(session.t(.favorite))
+        #if WINDOW_TESTS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.pinFrame = $0 }
+        .onDisappear { WindowTests.pinFrame = nil }
+        #endif
+    }
+
+    private var recents: some View {
+        HStack(spacing: spacing) {
+            heading(.recents, symbol: "clock.arrow.circlepath").padding(.trailing, 5)
+            ForEach(session.lastOpenedIDs, id: \.self) { id in
+                shortcut(id, pinned: false)
+            }
+            if !session.starterIDs.isEmpty {
+                Spacer(minLength: 2)
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                    Text(session.t(.suggestions)).lineLimit(1)
+                }
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+                .help(session.t(.recentsHint))
+                ForEach(session.starterIDs, id: \.self) { id in
+                    shortcut(id, pinned: false, suggested: true)
+                }
+            } else if session.lastOpenedIDs.isEmpty {
+                Text(session.t(.recentsEmpty)).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+    }
+
+    @ViewBuilder private func shortcut(_ id: String, pinned: Bool, suggested: Bool = false) -> some View {
+        if let app = session.apps[id] {
+            let label = suggested ? session.t(.starterApp, app.name) : app.name
+            Button { session.activate(id) } label: {
+                Image(nsImage: Icons.image(app)).resizable()
+                    .padding(suggested ? 2 : 0).frame(width: iconSide, height: iconSide)
+            }
+            .buttonStyle(Press()).help(label).accessibilityLabel(label)
             .contextMenu {
                 Button(session.t(.locate)) { session.locate(id) }
                 if !session.readOnly {
@@ -643,6 +698,23 @@ private struct QuickStrip: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in session.documents(urls, to: id) }
+            #if WINDOW_TESTS
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.quickButtons[id] = $0 }
+            #endif
         }
+    }
+}
+
+private struct StripBounds: ViewModifier {
+    let section: Phrase
+
+    func body(content: Content) -> some View {
+        #if WINDOW_TESTS
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.quickBars[section] = $0 }
+            .onDisappear { WindowTests.quickBars[section] = nil }
+        #else
+        content
+        #endif
     }
 }

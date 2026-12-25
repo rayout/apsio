@@ -236,7 +236,7 @@ enum Phrase: String, CaseIterable {
     case opacity, fullscreen, lockLayout, lockedHint, recent, recentHint
     case suggestions, manualRare, suggestionsHint, noSuggestions, rareEmptyHint, noRecent, timeRange, days, lastUsed, addedDate
     case favorite, unfavorite, favorites, selectedCount, clearMarks, select
-    case recents, showRecents, recentsHint
+    case recents, showRecents, recentsHint, recentsEmpty, starterApp
     case locate, pageName, addPage, renamePage, clearName, emptyPage
     case needsPageName, insertGap, removeGap, compact, moveSlot, styleFolder
     case emoji, noColor, honey, lilac, sea, coral

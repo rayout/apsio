@@ -16,6 +16,7 @@ struct BoardEditor: View {
         case .widgetHelp: return .boardAppleWidgets
         case .website: return draft.target == nil ? .boardAddSite : .boardEditSite
         case .application: return .boardChooseApp
+        case .favorite: return .favorite
         case .deletePage: return .boardDelete
         case .deleteGroup: return .boardDeleteGroup
         }
@@ -40,7 +41,7 @@ struct BoardEditor: View {
                 if draft.action == .website || draft.action == .application { groupPicker }
                 switch draft.action {
                 case .website: website
-                case .application: application
+                case .application, .favorite: application
                 case .note: note
                 default: nameField
                 }
@@ -69,7 +70,7 @@ struct BoardEditor: View {
                     }
                     .buttonStyle(Press(fill: Theme.surface.opacity(0.07)))
                 }
-                if draft.action != .application {
+                if draft.action != .application && draft.action != .favorite {
                     Button { session.saveBoardEditor() } label: {
                         Text(session.t(draft.action == .widgetHelp ? .done : (removing ? .boardDeleteAction : .save)))
                             .fontWeight(.semibold)
@@ -105,6 +106,7 @@ struct BoardEditor: View {
         switch draft.action {
         case .website: return "globe"
         case .application: return "app.dashed"
+        case .favorite: return "star.fill"
         case .note: return "note.text"
         case .widgetHelp: return "rectangle.3.group"
         case .page: return "rectangle.stack"
@@ -151,7 +153,7 @@ struct BoardEditor: View {
                 Text(session.t(.boardGroup)).foregroundStyle(Theme.muted)
                 Spacer()
                 Picker(session.t(.boardGroup), selection: $draft.group) {
-                    ForEach(page.groups) { group in Text(session.groupTitle(group)).tag(group.id) }
+                    ForEach(page.groups) { group in Text(session.groupTitle(group)).tag(Optional(group.id)) }
                 }
                 .labelsHidden().frame(width: 260)
                 .accessibilityLabel(session.t(.boardGroup))

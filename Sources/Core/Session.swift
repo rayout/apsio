@@ -145,6 +145,7 @@ final class Session: ObservableObject {
     var runningBundles: () -> Set<String> = { [] }
     @Published private(set) var recentIDs: [String] = []
     @Published private(set) var lastOpenedIDs: [String] = []
+    @Published private(set) var starterIDs: [String] = []
     @Published private(set) var suggestedIDs: [String] = []
 
     private func rebuildSections() {
@@ -158,6 +159,7 @@ final class Session: ObservableObject {
         }
         if recentIDs != lists.recent { recentIDs = lists.recent }
         if lastOpenedIDs != lists.lastOpened { lastOpenedIDs = lists.lastOpened }
+        if starterIDs != lists.starters { starterIDs = lists.starters }
         if suggestedIDs != candidates { suggestedIDs = candidates }
     }
 
@@ -871,7 +873,8 @@ extension Session {
         reveal(id)
     }
 
-    func pin(_ id: String) { _ = commit { $0.pin(id) } }
+    @discardableResult
+    func pin(_ id: String) -> Bool { commit { $0.pin(id) } }
     func insertSpace(before id: String) { _ = commit { $0.insertSpace(before: id) } }
     func removeSpace(_ id: String) { _ = commit { $0.removeSpace(id) } }
     func pack() { _ = commit { $0.pack(group) } }
