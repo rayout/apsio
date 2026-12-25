@@ -148,6 +148,7 @@ struct Preferences: Equatable {
     var theme: Appearance = .dark
     var iconSize: Double = 76
     var showLabels = true
+    var showRecents = true
     var compactHeader = false
     var showBoards = false
     var hideHomeExtras = false
@@ -190,6 +191,7 @@ struct Preferences: Equatable {
         if Self.rarePeriods.contains(rare) { rareDays = rare }
         if Self.recentPeriods.contains(recent) { recentDays = recent }
         showLabels = defaults.object(forKey: "showLabels") as? Bool ?? true
+        showRecents = defaults.object(forKey: "showRecents") as? Bool ?? true
     }
 
     func save(to defaults: UserDefaults) {
@@ -200,6 +202,7 @@ struct Preferences: Equatable {
         defaults.set(iconSize, forKey: "gridIconSize")
         defaults.set(fullscreen, forKey: "fullscreen")
         defaults.set(showLabels, forKey: "showLabels")
+        defaults.set(showRecents, forKey: "showRecents")
         defaults.set(compactHeader, forKey: "compactHeader")
         defaults.set(showBoards, forKey: "showBoards")
         defaults.set(hideHomeExtras, forKey: "hideHomeExtras")
@@ -233,6 +236,7 @@ enum Phrase: String, CaseIterable {
     case opacity, fullscreen, lockLayout, lockedHint, recent, recentHint
     case suggestions, manualRare, suggestionsHint, noSuggestions, rareEmptyHint, noRecent, timeRange, days, lastUsed, addedDate
     case favorite, unfavorite, favorites, selectedCount, clearMarks, select
+    case recents, showRecents, recentsHint
     case locate, pageName, addPage, renamePage, clearName, emptyPage
     case needsPageName, insertGap, removeGap, compact, moveSlot, styleFolder
     case emoji, noColor, honey, lilac, sea, coral
@@ -258,6 +262,8 @@ enum Phrase: String, CaseIterable {
     case boardGroupName, boardRenameGroup, boardAddSite, boardEditSite, boardAddApp, boardChooseApp
     case boardTo, boardAddress, boardSiteName, boardNameHint, boardIcon, boardIconHint
     case boardResetIcon, boardIconError, boardWidgets, boardClock, boardWeek, boardNote
+    case boardDisks, diskAutomatic, diskFree, diskOf, diskCapacityUnknown, diskOpen, diskUnavailable
+    case diskEject, diskConfirm, diskEjectInfo, diskEjectFailed, diskOpenFailed, diskLoading
     case boardEmptyNote, boardNoteLimit, boardHideWidget, boardAppleWidgets, boardRemove, boardDelete
     case boardDeleteGroup, boardDeleteAction, boardConfirmDelete, boardConfirmGroup, boardUp, boardDown
     case boardSearch, boardEmpty, boardDragHint, boardMissingApp, boardInvalidURL, boardDuplicate

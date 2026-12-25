@@ -6,6 +6,8 @@ struct AppDates {
     private struct Entry: Codable {
         let added: Date?
         var opened: Date?
+        // Distinguish two installed copies with the same bundle identifier.
+        var openedID: String?
         var launches: [Date]?
     }
 
@@ -47,6 +49,7 @@ struct AppDates {
 
     mutating func opened(_ app: Installed, at date: Date, count: Bool = false) {
         entries[app.bundle]?.opened = date
+        entries[app.bundle]?.openedID = app.id
         if count && !app.bundle.isEmpty {
             if entries[app.bundle]?.launches == nil { entries[app.bundle]?.launches = [] }
             entries[app.bundle]?.launches?.append(date)
@@ -89,7 +92,7 @@ struct AppDates {
     }
 
     func sections(_ catalog: [Installed], layout: Layout, preferences: Preferences, now: Date)
-        -> (recent: [String], suggestions: [String]) {
+        -> (recent: [String], suggestions: [String], lastOpened: [String]) {
         let day: TimeInterval = 86_400
         let recentCutoff = now.addingTimeInterval(-Double(preferences.recentDays) * day)
         let rareCutoff = now.addingTimeInterval(-Double(preferences.rareDays) * day)
@@ -101,7 +104,19 @@ struct AppDates {
         }
         var recent: [(String, Date)] = []
         var suggestions: [(String, Date)] = []
+        var opened: [(String, Date)] = []
+        // Older caches only know the bundle. Don't guess when several copies exist.
+        var ambiguous = Set<String>()
+        if preferences.showRecents {
+            var seen = Set<String>()
+            for app in catalog where !seen.insert(app.bundle).inserted { ambiguous.insert(app.bundle) }
+        }
         for app in catalog where !hidden.contains(app.id) {
+            if preferences.showRecents, !favorites.contains(app.id), !app.bundle.isEmpty,
+               let entry = entries[app.bundle], let stamp = entry.opened, stamp <= now,
+               entry.openedID.map({ $0 == app.id }) ?? !ambiguous.contains(app.bundle) {
+                opened.append((app.id, stamp))
+            }
             let date = added(app)
             if let date, date >= recentCutoff && date <= now {
                 recent.append((app.id, date))
@@ -111,6 +126,8 @@ struct AppDates {
             }
         }
         // Stable sorting preserves localized name order for equal timestamps.
-        return (recent.sorted { $0.1 > $1.1 }.map(\.0), suggestions.sorted { $0.1 < $1.1 }.map(\.0))
+        return (recent.sorted { $0.1 > $1.1 }.map(\.0),
+                suggestions.sorted { $0.1 < $1.1 }.map(\.0),
+                opened.sorted { $0.1 > $1.1 }.prefix(4).map(\.0))
     }
 }

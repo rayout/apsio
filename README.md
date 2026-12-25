@@ -2,13 +2,13 @@
 
 A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.6.1) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.0) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
 ## Getting started
 
-Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.6.1/Apsio-0.6.1-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.6.1/Apsio-0.6.1-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
+Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.7.0/Apsio-0.7.0-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.0/Apsio-0.7.0-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
 
 Both downloads contain the same app for Apple silicon and Intel. This build is ad hoc signed and hasn’t been notarized by Apple. macOS may block an app downloaded from the internet. You can [build it on your Mac](#build-from-source) with Apple’s Command Line Tools.
 
@@ -30,9 +30,17 @@ In Logi Options+, assign **Open Application → Apsio.app** to a key. Press once
 
 Click anywhere on the back arrow or the folder title to go up one level. When you open an editor, you can start typing immediately. Press Esc to cancel.
 
+### Search and Recents
+
+If you left the keyboard in Russian, try typing **ыфа** to find Safari. In the other direction, **pfv** finds Заметки (Notes). From the second character, Apsio also checks the same keys on the other layout. It keeps your text and keyboard settings intact. A badge shows the matching spelling. Press **Return** to open the result or **⌘Return** to locate it.
+
+**Recents** on Home shows up to four distinct apps you last opened successfully through Apsio. Favorites and apps filed under Rarely Used stay out of the list. Click an icon to open it again. Turn off **Settings → Grid → Show recent apps** to hide the row without changing the saved grid, favorites or dates used by other features.
+
 ### Groups and widgets
 
-Choose **Home → Add → Widgets** for a clock, the current week or a note. Pick **New Group** for a row of shortcuts under a heading. Drag an app from the grid onto a group or right-click it and choose **Add to Group**. Its original icon stays in place. Choose **Add Website** or drop a link onto a group.
+Choose **Home → Add → Widgets** for a clock, the current week, a note or **Disks**. Pick **New Group** for a row of shortcuts under a heading. Drag an app from the grid onto a group or right-click it and choose **Add to Group**. Its original icon stays in place. Choose **Add Website** or drop a link onto a group.
+
+**Disks** shows free space and total capacity on Home or a board. Automatic mode prefers an external drive, then the startup disk. Click the name to choose a specific volume for this page. The card waits for that volume if it disconnects. Click the capacity to open it in Finder. Eligible external drives have an eject button with a confirmation prompt. Apsio never forces an eject.
 
 Each Home page starts with its usual grid. Scroll vertically for additional rows and use the arrows in the footer to turn pages. **Add → Hide Widgets and Groups** hides these additions across Home and removes their websites from search. Show them again from the same menu. These controls work with the Boards tab turned off.
 
@@ -108,7 +116,7 @@ The launcher reuses grid cells and trims image caches after 15 seconds out of vi
 
 Apsio accepts PNG, JPEG, HEIC, TIFF, WebP and GIF images up to 32 MB and 100 megapixels. It uses the first frame and keeps a thumbnail up to 192 pixels across. The source can be moved or deleted. Exported layouts include these thumbnails, so check the images before sharing a backup. The original filenames, paths and photo metadata stay out of the export.
 
-Your layout lives in `~/Library/Application Support/Apsio/layout.json`. A separate `app-dates.json` keeps a bundle identifier, an added date when available and the last successful launch through Apsio. Opting into launch frequency adds individual launch times to this cache. Entries older than 30 days are removed when the cache is updated. Suggestions also use the last-used date macOS reports. Apsio checks whether a candidate is running without monitoring windows. Dates stay on this Mac and are excluded from layout exports. Preferences are stored separately in UserDefaults. The app leaves the original bundles in place and keeps Spotlight and system gestures unchanged. It has no accounts, analytics, or cloud sync.
+Your layout lives in `~/Library/Application Support/Apsio/layout.json`. A separate `app-dates.json` keeps the bundle ID, date added when available, last successful launch through Apsio and the local path of that copy. This lets Recents distinguish copies of the same app. Opting into launch frequency adds individual launch times to this cache. Entries older than 30 days are removed when the cache is updated. Suggestions also use the last-used date macOS reports. Apsio checks whether a candidate is running without monitoring windows. Dates stay on this Mac and are excluded from layout exports. Preferences are stored separately in UserDefaults. The app leaves the original bundles in place and keeps Spotlight and system gestures unchanged. It has no accounts, analytics, or cloud sync.
 
 Home additions use `home.json` and optional boards use `boards.json` next to the grid file. Notes, URLs and website icons stay out of layout exports. Back up these files separately. Anyone with access to them can read the notes and addresses. You can attach a local image to a site. Other site icons start as letters. **Get Site Icon** explicitly requests `/favicon.ico` from the HTTPS origin only, without the page path, query, cookies or redirects. The site sees your IP address. Saved icons work offline.
 
@@ -127,7 +135,7 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.6.1-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.7.0-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
 
@@ -137,6 +145,8 @@ Run `./build.sh --dmg` on macOS to create `Apsio-0.6.1-universal.dmg` in the pro
 ```
 
 The first command tests the model in a temporary directory. The second also runs an isolated AppKit build in an active macOS desktop session. It tests relaunching, window visibility, layout persistence, and opening a test document. A shortcut test briefly registers two available key combinations and releases them. It sends no global keystrokes.
+
+Use `./test.sh --features` for keyboard layout matching, Recents, disk selection and ejection safeguards. Run `./test.sh --features-window` for the isolated UI checks. These use sample drives and intercept Finder and eject requests. The window captures are in `.build/Feature*.png`.
 
 Run `./benchmark.sh` to measure search and layout operations on synthetic catalogs of 250 and 1,000 apps. Use `./benchmark.sh --window` in a desktop session to also measure a real window with built-in apps and motion turned off. It uses a temporary layout and reports the process footprint in MiB. The first display time includes catalog discovery and the initial layer commit, excluding process startup. The final pressure check calls Apsio’s own cleanup handler without inducing system memory pressure.
 

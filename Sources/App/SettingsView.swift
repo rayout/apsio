@@ -317,6 +317,15 @@ struct SettingsView: View {
                     .toggleStyle(.switch).labelsHidden().accessibilityLabel(session.t(.showLabels))
             }
             HStack {
+                rowTitle(.showRecents, "clock.arrow.circlepath")
+                Spacer()
+                Toggle(session.t(.showRecents), isOn: $session.preferences.showRecents)
+                    .toggleStyle(.switch).labelsHidden()
+                    .accessibilityLabel(session.t(.showRecents))
+                    .accessibilityHint(session.t(.recentsHint))
+            }
+            .help(session.t(.recentsHint))
+            HStack {
                 rowTitle(.lockLayout, "lock")
                 Spacer()
                 Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)

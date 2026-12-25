@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import os
 
 // Compiled only into .build/WindowTests.app. All events are local to this instance's own window.
 @MainActor
@@ -52,6 +53,19 @@ enum WindowTests {
     static var requests: [URL] = []
     static var opened = false
     static var deliveredFiles: [URL] = []
+
+    // Neither the Finder nor the user's physical disks are targets in the test bundle.
+    nonisolated static let sampleDisks = OSAllocatedUnfairLock(initialState: [
+        DiskVolume(id: "startup", url: URL(fileURLWithPath: "/"), mountToken: 1, name: "Macintosh HD",
+                   available: 319_000_000_000, total: 1_000_000_000_000, external: false, removable: false),
+        DiskVolume(id: "external", url: URL(fileURLWithPath: "/Volumes/Studio SSD"), mountToken: 2, name: "Studio SSD",
+                   available: 740_000_000_000, total: 2_000_000_000_000, external: true, removable: true)
+    ])
+    static let diskService = DiskService(list: { sampleDisks.withLock { $0 } }, unmount: { url in
+        sampleDisks.withLock { $0.removeAll { $0.url == url } }
+    })
+    static var revealedDisks: [URL] = []
+    static func revealDisk(_ url: URL) -> Bool { revealedDisks.append(url); return true }
 
     static func open(_ item: Installed, completion: @escaping @MainActor (Bool) -> Void) {
         requests.append(item.url)
@@ -557,9 +571,9 @@ enum WindowTests {
         session.toggleSettings()
         await settle()
         try snapshot(window, "BoardsSettings")
-        try await click(654, 456, in: window)
+        try await click(654, 472, in: window)
         try check("Переключатель в сетке включает доски", session.preferences.showBoards && session.showingSettings)
-        try await click(640, 529, in: window)
+        try await click(640, 547, in: window)
         try check("После включения доски видны сразу", session.onBoard && session.currentBoard?.shortcuts.isEmpty == true)
         try snapshot(window, "BoardsEmpty")
         session.editBoard(.widgetHelp)
@@ -999,7 +1013,7 @@ enum WindowTests {
         session.toggleSettings()
         await settle()
         try snapshot(window, "HomeOrder")
-        let periods = try await menuTitles(630, 385, in: window,
+        let periods = try await menuTitles(630, 400, in: window,
                                            selecting: session.t(.popularityOption, "14"))
         try check("Порядок на Главной предлагает ручной режим и три периода",
                   periods.contains(session.t(.popularityManual)) && [7, 14, 30].allSatisfy {
@@ -1106,6 +1120,154 @@ enum WindowTests {
         try check("Раскладка сохранена и других запусков нет", requests.isEmpty && before == (try? Data(contentsOf: store.file)))
     }
 
+    private static func checkFeatures(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        guard let safari = catalog.first(where: { $0.englishName == "Safari" }),
+              let notes = catalog.first(where: { $0.englishName == "Notes" }) else { throw Issue("Missing fixture") }
+        let grid = session.grid
+        session.preferences.motion.speed = .off
+        session.preferences.desktop.accent = .lime
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        await waitForWindow { window.isKeyWindow }
+        key(kVK_ANSI_F, "f", true)
+        await waitForWindow { window.firstResponder is NSTextView }
+        for (code, letter) in zip([kVK_ANSI_S, kVK_ANSI_A, kVK_ANSI_F], "ыфа") {
+            key(code, String(letter), false)
+        }
+        await settle()
+        try snapshot(window, "FeatureSearch")
+        try check("Набор ыфа оставляет введённый текст и выбирает Safari",
+                  session.query == "ыфа" && session.selection == safari.id &&
+                  session.keyboardMatch(for: session.selection)?.text == "saf")
+        try check("Набор запроса ничего не запускает", requests.isEmpty)
+        session.query = ""
+        session.preferences.compactHeader = true
+        session.query = "pfv"
+        await settle()
+        try snapshot(window, "FeatureCompact")
+        try check("Обратная раскладка в компактном режиме",
+                  session.selection == notes.id && session.keyboardMatch(for: notes.id)?.text == "зам")
+        key(kVK_Return, "\r", true)
+        await settle()
+        try check("⌘Return переходит к значку без запуска и сброса порядка",
+                  !session.searching && session.selection == notes.id && requests.isEmpty && session.grid == grid)
+
+        session.go(Layout.home)
+        session.preferences.compactHeader = false
+        let hide = session.hide
+        session.hide = {}
+        for name in ["Calendar", "Mail", "Music", "Photos", "Maps", "Notes"] {
+            guard let app = catalog.first(where: { $0.englishName == name }) else { throw Issue(name) }
+            if name == "Calendar" || name == "Mail" { session.pin(app.id) }
+            session.activate(app.id)
+        }
+        await settle()
+        try check("Четыре недавних и два избранных без пересечений",
+                  session.lastOpenedIDs.first == notes.id && session.lastOpenedIDs.count == 4 &&
+                  session.favoriteIDs.count == 2 && Set(session.lastOpenedIDs).isDisjoint(with: session.favoriteIDs))
+        try snapshot(window, "FeatureRecents")
+        let second = session.lastOpenedIDs[1]
+        try await click(756, 145, in: window)
+        try check("Нажатие на недавнее открывает выбранное приложение и передвигает его в начало",
+                  requests.count == 7 && requests.last == session.apps[second]?.url &&
+                  session.lastOpenedIDs.first == second && session.grid == grid)
+        let favorites = session.favoriteIDs
+        let recent = session.lastOpenedIDs
+        for id in favorites { session.pin(id) }
+        await settle()
+        try snapshot(window, "FeatureRecentsOnly")
+        try check("Недавние доступны и без избранного", session.lastOpenedIDs == recent && session.favoriteIDs.isEmpty)
+        for id in favorites { session.pin(id) }
+        session.toggleWidget(.disks)
+        await settle()
+        try snapshot(window, "FeatureDisk")
+        try await click(612, 220, in: window)
+        try check("Карточка открывает в Finder только выбранный тестовый том",
+                  revealedDisks.map(\.path) == ["/Volumes/Studio SSD"] && requests.count == 7)
+        if !window.isKeyWindow {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            await waitForWindow { window.isKeyWindow }
+        }
+        let menu = try await menuTitles(96, 222, in: window, selecting: "Macintosh HD")
+        try check("Меню виджета выбирает том", menu.contains("Studio SSD") && session.homePage?.preferredDisk == "startup")
+        try await click(612, 220, in: window)
+        try check("После переключения открыт корень системного диска",
+                  revealedDisks.count == 2 && revealedDisks.last?.path == "/")
+        let home = session.homePage!.id
+        session.chooseDisk("external", on: home)
+        await settle()
+        func button(_ view: NSView, title: String) -> NSButton? {
+            if let b = view as? NSButton, b.title == title { return b }
+            for child in view.subviews { if let b = button(child, title: title) { return b } }
+            return nil
+        }
+        for action in [Phrase.cancel, .diskEject] {
+            try await click(286, 222, in: window)
+            await waitForWindow { window.attachedSheet != nil }
+            guard let sheet = window.attachedSheet, let view = sheet.contentView,
+                  let choice = button(view, title: session.t(action)) else {
+                if let sheet = window.attachedSheet { try snapshot(sheet, "FeatureConfirm") }
+                throw Issue("Кнопка подтверждения \(session.t(action)) недоступна")
+            }
+            try check("До подтверждения тестовый том подключён", sampleDisks.withLock { $0.count == 2 })
+            choice.performClick(nil)
+            await waitForWindow { window.attachedSheet == nil }
+            await settle()
+            if action == .cancel {
+                try check("Отмена сохраняет том", sampleDisks.withLock { $0.count == 2 })
+            } else {
+                try check("Подтверждение извлекает только тестовый внешний том", sampleDisks.withLock { $0.map(\.id) == ["startup"] })
+            }
+        }
+        try snapshot(window, "FeatureOffline")
+        session.chooseDisk("startup", on: home)
+        for widget in [BoardWidget.clock, .week, .note] { session.toggleWidget(widget) }
+        session.nudgeBoard(-1, widget: .note)
+        session.editBoard(.note)
+        session.boardDraft?.name = "Выбрать обложку альбома"
+        session.saveBoardEditor()
+        await settle()
+        try snapshot(window, "FeatureRow")
+        let previous = session.homePage
+        session.preferences.language = .de
+        session.preferences.theme = .light
+        await settle()
+        try snapshot(window, "FeatureRowLight")
+        try check("Тема и язык сохраняют выбор диска и сетку", session.homePage == previous && session.grid == grid)
+        session.preferences.theme = .dark
+        session.preferences.language = .ru
+        session.preferences.showBoards = true
+        session.toggleWidget(.disks)
+        await settle()
+        try snapshot(window, "FeatureBoard")
+        try check("Виджет на отдельной доске", session.onBoard && session.currentBoard?.widgets.last == .disks)
+        session.preferences.showBoards = false
+        session.pane = .gridOptions
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "FeatureSettings")
+        try await click(663, 335, in: window)
+        try check("Переключатель убирает недавние и сохраняется",
+                  !session.preferences.showRecents && !Preferences(from: defaults).showRecents && session.lastOpenedIDs.isEmpty)
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "FeatureNoRecents")
+        try check("Избранное, виджеты и сетка остались", session.favoriteIDs.count == 2 &&
+                  session.homePage == previous && session.grid == grid)
+        try check("После отключения «Недавних» порядок избранного сохранён", session.favoriteIDs == favorites)
+        session.hide = hide
+        session.preferences.showRecents = true
+        session.query = "ыфа"
+        await settle()
+        key(kVK_Return, "\r", false)
+        await settle()
+        try check("Return открывает только Safari и скрывает окно",
+                  requests.count == 8 && requests.last == safari.url && session.lastOpenedIDs.first == safari.id && !window.isVisible)
+    }
+
     static func run(_ delegate: AppDelegate) async {
         if arguments.contains("--manual-settings") { return }
         let session = delegate.session!
@@ -1141,6 +1303,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--features-window") {
+                try await checkFeatures(delegate, key: { key($0, $1, command: $2) })
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Features window OK")
+                exit(0)
+            }
             if arguments.contains("--editor-focus") {
                 try await checkEditorFocus(delegate, key: { key($0, $1, command: $2) })
                 try FileManager.default.removeItem(at: store.directory)

@@ -4,6 +4,7 @@ struct BoardWidgets: View {
     @ObservedObject var session: Session
     let page: BoardPage
     private var compact: Bool { session.atHome && page.widgets.count == 1 }
+    private var narrow: Bool { page.widgets.count > 3 }
 
     var body: some View {
         HStack(spacing: 13) {
@@ -26,7 +27,15 @@ struct BoardWidgets: View {
         .frame(height: compact ? 84 : 136)
     }
 
-    private func widgetView(_ widget: BoardWidget) -> some View {
+    @ViewBuilder private func widgetView(_ widget: BoardWidget) -> some View {
+        if widget == .disks {
+            DiskWidget(session: session, page: page, compact: compact).id(page.id)
+        } else {
+            standardWidget(widget)
+        }
+    }
+
+    private func standardWidget(_ widget: BoardWidget) -> some View {
         let bundle = widget == .clock ? "com.apple.clock" : "com.apple.iCal"
         let app = widget == .note ? nil : session.sorted.first { $0.bundle == bundle }
         let title = session.t(widget.title)
@@ -43,15 +52,19 @@ struct BoardWidgets: View {
                 switch widget {
                 case .clock:
                     TimelineView(.everyMinute) { time in
-                        BoardClock(date: time.date, tint: session.tint, language: session.strings.language, compact: compact)
+                        BoardClock(date: time.date, tint: session.tint, language: session.strings.language,
+                                   compact: compact, narrow: narrow)
                     }
                 case .week:
                     TimelineView(.everyMinute) { time in
-                        BoardWeek(date: time.date, tint: session.tint, language: session.strings.language, compact: compact)
+                        BoardWeek(date: time.date, tint: session.tint, language: session.strings.language,
+                                  compact: compact, narrow: narrow)
                     }
                 case .note:
                     BoardNote(text: page.note, title: title, empty: session.t(.boardEmptyNote),
                               tint: session.tint, readOnly: session.readOnly, compact: compact)
+                case .disks:
+                    EmptyView() // Interactive controls live outside this single-action button.
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -72,6 +85,7 @@ private struct BoardClock: View {
     let language: Language
 
     let compact: Bool
+    let narrow: Bool
     private var locale: Locale { Locale(identifier: language.rawValue) }
 
     var body: some View {
@@ -80,7 +94,8 @@ private struct BoardClock: View {
                            center: .trailing, startRadius: 6, endRadius: 205)
             OrbitDial(date: date, tint: tint)
                 .frame(width: 124, height: 136)
-                .scaleEffect(compact ? 0.78 : 1)
+                .scaleEffect(narrow ? 0.63 : (compact ? 0.78 : 1))
+                .frame(width: narrow ? 78 : 124)
                 .frame(height: compact ? 84 : 136)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityHidden(true)
@@ -95,12 +110,12 @@ private struct BoardClock: View {
                     VStack(alignment: .leading, spacing: 6) { weekday; digital; day }
                 }
             }
-            .padding(.leading, 19).padding(.trailing, 112)
+            .padding(.leading, narrow ? 13 : 19).padding(.trailing, narrow ? 75 : 112)
         }
     }
 
     private var weekday: some View {
-        Text(date, format: .dateTime.weekday(.wide).locale(locale))
+        Text(date, format: .dateTime.weekday(narrow ? .abbreviated : .wide).locale(locale))
             .textCase(.uppercase).tracking(1.05).foregroundStyle(tint)
             .font(.system(size: 11, weight: .semibold)).lineLimit(1)
     }
@@ -108,12 +123,12 @@ private struct BoardClock: View {
     private var digital: some View {
         Text(String(format: "%02d:%02d", Calendar.current.component(.hour, from: date),
                     Calendar.current.component(.minute, from: date)))
-            .font(.system(size: 40, weight: .medium, design: .rounded)).monospacedDigit()
+            .font(.system(size: narrow ? 32 : 40, weight: .medium, design: .rounded)).monospacedDigit()
             .lineLimit(1).minimumScaleFactor(0.78)
     }
 
     private var day: some View {
-        Text(date, format: .dateTime.day().month(.wide).locale(locale))
+        Text(date, format: .dateTime.day().month(narrow ? .abbreviated : .wide).locale(locale))
             .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
             .lineLimit(1).minimumScaleFactor(0.8)
     }
@@ -165,6 +180,7 @@ private struct BoardWeek: View {
     let tint: Color
     let language: Language
     let compact: Bool
+    let narrow: Bool
 
     var body: some View {
         let locale = Locale(identifier: language.rawValue)
@@ -175,7 +191,7 @@ private struct BoardWeek: View {
             HStack(spacing: 6) {
                 Image(systemName: "calendar").font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
                 Text(date.formatted(.dateTime.month(.wide).year().locale(locale)).capitalized(with: locale))
-                    .font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.82)
                 if !compact { Spacer() }
             }
             .fixedSize(horizontal: compact, vertical: false)
@@ -187,19 +203,20 @@ private struct BoardWeek: View {
                     VStack(spacing: 5) {
                         Text(day.formatted(.dateTime.weekday(.short).locale(locale))
                             .trimmingCharacters(in: CharacterSet(charactersIn: ".")))
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: narrow ? 10 : 11, weight: .medium)).lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .foregroundStyle(today ? tint : Theme.muted)
                         Text(day, format: .dateTime.day().locale(locale))
                             .monospacedDigit().font(.system(size: 13, weight: today ? .bold : .medium))
                             .foregroundStyle(today ? Theme.base : Theme.text)
-                            .frame(width: 28, height: 28)
+                            .frame(width: narrow ? 22 : 28, height: narrow ? 22 : 28)
                             .background(today ? tint : .clear, in: Circle())
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
         }
-        .padding(.horizontal, 15)
+        .padding(.horizontal, narrow ? 10 : 15)
     }
 }
 

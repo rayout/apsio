@@ -102,13 +102,14 @@ struct BoardGroup: Codable, Equatable, Identifiable {
 }
 
 enum BoardWidget: String, Codable, CaseIterable {
-    case clock, week, note
+    case clock, week, note, disks
 
     var title: Phrase {
         switch self {
         case .clock: return .boardClock
         case .week: return .boardWeek
         case .note: return .boardNote
+        case .disks: return .boardDisks
         }
     }
 }
@@ -118,9 +119,45 @@ struct BoardPage: Codable, Equatable, Identifiable {
 
     var id = UUID()
     var name: String?
-    var widgets: [BoardWidget] = BoardWidget.allCases
+    // Keep the 0.6 widget array readable if the user reopens an older copy of
+    // Apsio. Extras use a separate optional position, never a new required key.
+    private var widgetKeys: [String] = []
+    private var diskPosition: Int?
+    var preferredDisk: String?
     var note = ""
     var groups = [BoardGroup()]
+    private enum CodingKeys: String, CodingKey {
+        case id, name, widgetKeys = "widgets", diskPosition, preferredDisk, note, groups
+    }
+
+    init(id: UUID = UUID(), name: String? = nil, widgets: [BoardWidget] = [.clock, .week, .note]) {
+        self.id = id
+        self.name = name
+        self.widgets = widgets
+    }
+
+    var widgets: [BoardWidget] {
+        get {
+            var list = widgetKeys.compactMap(BoardWidget.init(rawValue:))
+            if let diskPosition { list.insert(.disks, at: min(max(0, diskPosition), list.count)) }
+            return list
+        }
+        set {
+            diskPosition = newValue.firstIndex(of: .disks)
+            // Round-trip unknown identifiers without showing empty cards or losing other widgets.
+            let unknown = widgetKeys.enumerated().filter { BoardWidget(rawValue: $0.element) == nil }
+            widgetKeys = newValue.filter { $0 != .disks }.map(\.rawValue)
+            for (index, key) in unknown { widgetKeys.insert(key, at: min(index, widgetKeys.count)) }
+        }
+    }
+
+    var validWidgets: Bool {
+        widgetKeys.count <= 64 && widgetKeys.allSatisfy { !$0.isEmpty && $0.utf8.count <= 128 } &&
+        Set(widgetKeys).count == widgetKeys.count && Set(widgets).count == widgets.count &&
+        (diskPosition.map { (0...widgetKeys.count).contains($0) } ?? true) &&
+        (preferredDisk.map { !$0.isEmpty && $0.utf8.count <= 256 } ?? true)
+    }
+
     var shortcuts: [BoardItem] { groups.flatMap(\.items) }
     var hasHomeGroups: Bool { groups.count > 1 || groups.first?.name != nil || groups.first?.items.isEmpty == false }
     var hasHomeContent: Bool { !widgets.isEmpty || hasHomeGroups }
@@ -178,8 +215,9 @@ struct BoardBook: Codable, Equatable {
         }
         for page in pages {
             try checkName(page.name)
-            guard ids.insert(page.id).inserted, !page.groups.isEmpty,
-                  Set(page.widgets).count == page.widgets.count else { throw Issue(.boardUnreadable) }
+            guard ids.insert(page.id).inserted, !page.groups.isEmpty, page.validWidgets else {
+                throw Issue(.boardUnreadable)
+            }
             guard page.groups.count <= 64 else { throw Issue(.boardLimit) }
             guard page.note.count <= BoardPage.maxNoteLength else { throw Issue(.boardNoteLimit) }
             for group in page.groups {

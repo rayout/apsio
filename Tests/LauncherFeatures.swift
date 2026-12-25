@@ -1,0 +1,178 @@
+import Foundation
+import os
+
+extension CoreTests {
+    static func launcherFeatures(in directory: URL) async throws {
+        let store = Store(directory: directory)
+        func app(_ name: String, _ ru: String? = nil, root: String = "/Applications") -> Installed {
+            Installed(url: URL(fileURLWithPath: "\(root)/\(name).app"), bundle: "mock.\(name)",
+                      name: name, names: ["en": name, "ru": ru ?? name], lastUsed: Date())
+        }
+        let safari = app("Safari"), notes = app("Notes", "Заметки"), finder = app("Finder")
+        let terminal = app("Terminal", "Терминал"), mail = app("Mail", "Почта"), music = app("Music", "Музыка")
+        let catalog = [safari, notes, finder, terminal, mail, music]
+        var prefs = Preferences()
+        prefs.language = .ru
+        var opened = [String]()
+        var success = true
+        let s = Session(store: store, catalog: catalog, preferences: prefs) { app, done in
+            opened.append(app.id)
+            done(success)
+        }
+        let grid = s.items
+        let file = try Data(contentsOf: store.file)
+        try check("Системная дата не добавляет приложение в недавние", s.lastOpenedIDs.isEmpty)
+        for (input, output, app) in [("ыфа", "saf", safari), ("ЫФАФКШ", "safari", safari),
+                                     ("pfv", "зам", notes), ("еук", "ter", terminal), ("аш", "fi", finder)] {
+            s.query = input
+            try check("Поиск по клавишам \(input) → \(output)", s.query == input && s.selection == app.id &&
+                      s.keyboardMatch(for: s.selection)?.text == output)
+            try check("Выбор приложения в редакторе по \(input)", s.boardApps(matching: input).first?.id == app.id)
+        }
+        try check("Поиск ничего не запускает", opened.isEmpty && s.lastOpenedIDs.isEmpty)
+        let idx = SearchIndex(catalog)
+        let ids = idx.results(for: "аш", folders: ["Домашние", "АШ", "Ашрам"], label: { $0 })
+        try check("Точное имя, префикс, исправленный префикс, часть слова",
+                  ids.ids == ["АШ", "Ашрам", finder.id, "Домашние"] && ids.corrected == [finder.id])
+        let matches = idx.results(for: "ыфа", folders: ["Safari downloads"], label: { $0 },
+                                  websites: [.init(id: "site", title: "Web", host: "safari.example")])
+        try check("Вторая раскладка ищет также папки и сайты",
+                  matches.ids == [safari.id, "Safari downloads", "site"] && matches.corrected == Set(matches.ids))
+        let folder = idx.results(for: "rjl", folders: ["Код"], label: { $0 })
+        try check("Английские клавиши для русской папки", folder.ids == ["Код"])
+        let people = idx.results(for: "k.lb", folders: ["Люди"], label: { $0 })
+        try check("Точка внутри слова соответствует ю", people.ids == ["Люди"] && people.corrected == ["Люди"])
+        let website = idx.results(for: "example.org", folders: [], label: { $0 },
+                                  websites: [.init(id: "site", title: "Website", host: "example.org")])
+        let bundle = idx.results(for: "mock.mail", folders: [], label: { $0 })
+        try check("Домен и идентификатор приложения остаются буквальными",
+                  website.ids == ["site"] && website.alternate == nil &&
+                  bundle.ids == [mail.id] && bundle.alternate == nil)
+        for text in ["ы", "тest", "https://example.org", "01", "üö"] {
+            try check("Без подстановки для \(text)", SearchIndex.Alternate(text) == nil)
+        }
+        s.query = "safari"
+        try check("Точный запрос без подсказки", s.selection == safari.id && s.keyboardMatch(for: safari.id) == nil)
+        s.query = "ыфа"
+        s.locate(safari.id)
+        try check("Переход из исправленного поиска сохраняет сетку", s.atHome && s.selection == safari.id &&
+                  s.items == grid && s.keyboardMatch(for: safari.id) == nil)
+        s.preferences.language = .en
+        s.query = "pfv"
+        try check("Раскладка не зависит от языка интерфейса", s.selection == notes.id)
+        s.query = ""
+        for a in [safari, notes, terminal, music, mail, notes] { s.activate(a.id) }
+        let last = [notes.id, mail.id, music.id, terminal.id]
+        try check("Четыре последних приложения в порядке запуска, без повторов", s.lastOpenedIDs == last)
+        try check("Ручной порядок сохранён, «Новые» независимы", s.items == grid && s.recentIDs.isEmpty &&
+                  !s.homeSorted && s.launchCount(notes.id) == 0 && (try Data(contentsOf: store.file)) == file)
+        success = false
+        s.activate(finder.id)
+        try check("Неудачный запуск не меняет недавние", s.lastOpenedIDs == last)
+        s.pin(mail.id)
+        try check("Закрепление убирает повтор", s.lastOpenedIDs == [notes.id, music.id, terminal.id, safari.id])
+        s.begin(.create(parent: Layout.home, items: [music.id]))
+        s.draft = "Скрытые"
+        s.submit()
+        guard let group = s.selection else { throw Issue("Тестовая папка") }
+        s.move(group, into: Layout.rare)
+        try check("«Редко» исключает и вложенные приложения", s.lastOpenedIDs == [notes.id, terminal.id, safari.id])
+        let saved = try Data(contentsOf: store.file)
+        let suite = "local.projectresume.recents.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        try check("Новый параметр включён по умолчанию", Preferences(from: defaults).showRecents)
+        s.preferences.showRecents = false
+        s.preferences.save(to: defaults)
+        let cold = Session(store: store, catalog: catalog, preferences: Preferences(from: defaults)) { _, done in done(true) }
+        try check("Переключатель переживает перезапуск", !cold.preferences.showRecents &&
+                  s.lastOpenedIDs.isEmpty && cold.lastOpenedIDs.isEmpty)
+        cold.preferences.showRecents = true
+        try check("При включении восстанавливается список, сохранены папки и избранное",
+                  cold.lastOpenedIDs == [notes.id, terminal.id, safari.id] && cold.favoriteIDs == [mail.id] &&
+                  (try Data(contentsOf: store.file)) == saved)
+        cold.load(catalog.filter { $0.id != safari.id })
+        try check("Удаление убирает недоступный значок", cold.lastOpenedIDs == [notes.id, terminal.id])
+        let duplicate = app("Notes", "Заметки", root: "/Other")
+        cold.load(catalog + [duplicate])
+        try check("Две копии не подменяют запущенную", cold.lastOpenedIDs.first == notes.id &&
+                  !cold.lastOpenedIDs.contains(duplicate.id))
+        cold.activate(duplicate.id)
+        try check("Две копии дают один ярлык последнего запуска", cold.lastOpenedIDs.first == duplicate.id &&
+                  !cold.lastOpenedIDs.contains(notes.id))
+        cold.load(catalog)
+        try check("При удалении запущенной копии подмена запрещена", !cold.lastOpenedIDs.contains(notes.id))
+        try await diskTests(in: directory.appendingPathComponent("disks"), apps: catalog)
+    }
+
+    private static func diskTests(in directory: URL, apps: [Installed]) async throws {
+        let store = Store(directory: directory)
+        let s = Session(store: store, catalog: apps) { _, _ in }
+        let saved = try Data(contentsOf: store.file)
+        try check("Диски по умолчанию скрыты", !s.hasHomeContent && BoardPage().widgets == [.clock, .week, .note])
+        s.toggleWidget(.disks)
+        guard let page = s.homePage else { throw Issue("Нет Главной") }
+        s.chooseDisk("startup", on: page.id)
+        s.toggleWidget(.clock)
+        s.nudgeBoard(1, widget: .disks)
+        let cold = try store.loadBoards(home: true)
+        try check("Восстановлены порядок виджетов и выбор диска",
+                  cold.pages[0].widgets == [.clock, .disks] && cold.pages[0].preferredDisk == "startup")
+        s.history(redo: false)
+        try check("Отмена возвращает позицию диска", s.homePage?.widgets == [.disks, .clock])
+        s.preferences.desktop.locked = true
+        s.chooseDisk("blocked", on: page.id)
+        s.toggleWidget(.disks)
+        try check("Блокировка защищает настройки виджета", s.homePage?.preferredDisk == "startup" &&
+                  s.homePage?.widgets == [.disks, .clock])
+        s.preferences.desktop.locked = false
+        s.preferences.showBoards = true
+        s.toggleWidget(.disks)
+        let board = try store.loadBoards()
+        try check("Доска независима от Главной", board.pages[0].widgets == [.clock, .week, .note, .disks] &&
+                  board.pages[0].preferredDisk == nil && (try Data(contentsOf: store.file)) == saved)
+        struct Legacy: Decodable {
+            struct Page: Decodable { let widgets: [String] }
+            let pages: [Page]
+        }
+        let data = try Data(contentsOf: store.boardsFile)
+        let legacy = try JSONDecoder().decode(Legacy.self, from: data)
+        try check("Старая версия видит только знакомые карточки", legacy.pages[0].widgets == ["clock", "week", "note"])
+        let future = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\"week\"", with: "\"future\"")
+        var forward = try JSONDecoder().decode(BoardBook.self, from: Data(future.utf8))
+        try forward.validate()
+        forward.pages[0].widgets.removeAll { $0 == .clock }
+        let extra = try JSONDecoder().decode(Legacy.self, from: JSONEncoder().encode(forward))
+        try check("Неизвестный виджет скрыт и сохранён после правки", extra.pages[0].widgets.contains("future") &&
+                  forward.pages[0].widgets == [.note, .disks])
+        let root = DiskVolume(id: "startup", url: URL(fileURLWithPath: "/"), mountToken: 1, name: "Mac",
+                              available: 20, total: 100, external: false, removable: true)
+        func drive(_ token: UInt64) -> DiskVolume {
+            DiskVolume(id: "usb", url: URL(fileURLWithPath: "/Volumes/Example"), mountToken: token,
+                       name: "Example", available: nil, total: 0, external: true, removable: true)
+        }
+        let usb = drive(2)
+        try check("Автовыбор внешнего, ручной выбор внутреннего",
+                  DiskVolume.selected(in: [root, usb], preference: nil) == usb &&
+                  DiskVolume.selected(in: [root, usb], preference: root.id) == root)
+        try check("Отключённый том не заменяется другим", DiskVolume.selected(in: [root], preference: usb.id) == nil)
+        try check("Ёмкость, отсутствующие данные и флаг извлечения",
+                  root.fractionFree == 0.2 && usb.fractionFree == nil && !root.canEject && usb.canEject)
+        let unmounted = OSAllocatedUnfairLock(initialState: [URL]())
+        let service = DiskService(list: { [root, usb] }, unmount: { url in unmounted.withLock { $0.append(url) } })
+        for blocked in [root, drive(3)] {
+            do { try await service.eject(blocked); throw Issue("Недопустимое извлечение") }
+            catch let failure as Issue where failure.key == .diskUnavailable {}
+        }
+        try check("Системный и сменившийся носители защищены", unmounted.withLock { $0.isEmpty })
+        try await service.eject(usb)
+        try check("Только выбранный внешний том передан имитации извлечения", unmounted.withLock { $0 == [usb.url] })
+        let busy = DiskService(list: { [usb] }, unmount: { _ in throw Issue("busy") })
+        do { try await busy.eject(usb); throw Issue("Занятый том") }
+        catch let failure as Issue where failure.key == .diskEjectFailed {
+            try check("Занятый диск сообщает об ошибке без принудительного извлечения", true)
+        }
+        let startup = DiskVolume.mounted().first { $0.id == "startup" }
+        try check("macOS возвращает ёмкость загрузочного тома", startup?.fractionFree != nil && startup?.canEject == false)
+    }
+}

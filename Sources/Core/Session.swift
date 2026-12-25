@@ -71,7 +71,7 @@ final class Session: ObservableObject {
             updateSearchResults()
             let nextPage = searching ? 0 : min(previousPage, pageCount - 1)
             if page != nextPage { page = nextPage }
-            selection = searching ? searchResults.first : nil
+            selection = searching ? searchResults.ids.first : nil
         }
     }
     @Published var editing: FolderAction?
@@ -144,6 +144,7 @@ final class Session: ObservableObject {
     }
     var runningBundles: () -> Set<String> = { [] }
     @Published private(set) var recentIDs: [String] = []
+    @Published private(set) var lastOpenedIDs: [String] = []
     @Published private(set) var suggestedIDs: [String] = []
 
     private func rebuildSections() {
@@ -156,6 +157,7 @@ final class Session: ObservableObject {
             return !running.contains(app.bundle)
         }
         if recentIDs != lists.recent { recentIDs = lists.recent }
+        if lastOpenedIDs != lists.lastOpened { lastOpenedIDs = lists.lastOpened }
         if suggestedIDs != candidates { suggestedIDs = candidates }
     }
 
@@ -232,9 +234,10 @@ final class Session: ObservableObject {
                 updatePopularity()
                 if atHome { page = 0; clearSelection() }
             }
-            if preferences.recentDays != oldValue.recentDays || preferences.rareDays != oldValue.rareDays {
+            let periodsChanged = preferences.recentDays != oldValue.recentDays || preferences.rareDays != oldValue.rareDays
+            if periodsChanged || preferences.showRecents != oldValue.showRecents {
                 rebuildSections()
-                if !searching && (group == Self.recent || group == Self.suggestions) {
+                if periodsChanged && !searching && (group == Self.recent || group == Self.suggestions) {
                     page = 0
                     clearSelection()
                 }
@@ -300,7 +303,10 @@ final class Session: ObservableObject {
     }
 
     @Published var hovering: Destination?
-    private var searchResults: [String] = []
+    private var searchResults = SearchIndex.Results()
+    func keyboardMatch(for id: String?) -> SearchIndex.Alternate? {
+        searchResults.correction(for: id)
+    }
     private var previousPage = 0
     private var lastScan = Date.distantPast
     var hide: () -> Void = {}
@@ -385,14 +391,19 @@ final class Session: ObservableObject {
         cachedFolders = nil
     }
 
+    var appIndex: SearchIndex {
+        if let searchIndex { return searchIndex }
+        let index = SearchIndex(sorted)
+        searchIndex = index
+        return index
+    }
+
     private func updateSearchResults() {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searching = !term.isEmpty
-        guard searching else { searchResults = []; return }
-        let index = searchIndex ?? SearchIndex(sorted)
-        searchIndex = index
+        guard searching else { searchResults = SearchIndex.Results(); return }
         let sites = (homeState?.searchKeys ?? []) + (boardState?.searchKeys ?? [])
-        searchResults = index.results(for: term, folders: folders, label: label, websites: sites)
+        searchResults = appIndex.results(for: term, folders: folders, label: label, websites: sites)
     }
 
     func boardSearchChanged() {
@@ -404,7 +415,7 @@ final class Session: ObservableObject {
     }
 
     var items: [String] {
-        if searching { return searchResults }
+        if searching { return searchResults.ids }
         if group == Layout.home, let rankedHome { return rankedHome }
         if group == Self.all { return allIDs }
         if group == Self.recent { return recentIDs }

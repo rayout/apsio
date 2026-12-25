@@ -3,6 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
 compiler=(xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0")
+run_core_tests() {
+    cp -R Resources/*.lproj .build/
+    "${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests,LauncherFeatures}.swift -o .build/CoreTests
+    .build/CoreTests "$@"
+}
+if [[ "${1:-}" == "--features" ]]; then run_core_tests --features; exit 0; fi
 if [[ $# == 0 || "${1:-}" == "--boards" || "${1:-}" == "--window" ]]; then
     cp -R Resources/*.lproj .build/
     "${compiler[@]}" Sources/Core/*.swift Tests/BoardTests.swift -o .build/BoardTests
@@ -27,8 +33,9 @@ if [[ "${1:-}" == "--board-window" ]]; then
     exit 0
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons)
+    --editor-focus|--home-window|--reopen|--icons|--features-window)
         case "$1" in
+            --features-window) flag=features-window; name=features-window; marker="Features window" ;;
             --editor-focus) flag=editor-focus; name=editor-focus; marker=Focus ;;
             --home-window) flag=home-window; name=home-window; marker=Home ;;
             --reopen) flag=reopen-check; name=reopen-check; marker=Reopen ;;
@@ -57,9 +64,7 @@ fi
 "${compiler[@]}" Sources/Core/Updates.swift Tests/UpdateTests.swift -o .build/UpdateTests
 .build/UpdateTests
 if [[ "${1:-}" == "--updates" ]]; then exit 0; fi
-cp -R Resources/*.lproj .build/
-"${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests}.swift -o .build/CoreTests
-.build/CoreTests
+run_core_tests
 if [[ "${1:-}" == "--window" ]]; then
     ./build.sh --window-tests
     log="$PWD/.build/window-tests.log"

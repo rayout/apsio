@@ -17,8 +17,9 @@ struct LauncherView: View {
                 if !session.searching && (session.rareSection || session.group == Session.recent) {
                     SmartBar(session: session).frame(height: 40)
                 }
-                if !session.favoriteIDs.isEmpty && !session.searching && !session.onBoard {
-                    FavoriteStrip(session: session).frame(height: 46)
+                if !session.searching && !session.onBoard &&
+                    (!session.favoriteIDs.isEmpty || (session.atHome && !session.lastOpenedIDs.isEmpty)) {
+                    QuickStrip(session: session).frame(height: 46)
                 }
                 Color.clear.frame(height: 9)
                 if session.onBoard {
@@ -256,13 +257,36 @@ struct LauncherView: View {
                 sections
             }
             Spacer(minLength: 8)
-            if session.searching { locateButton }
+            if session.searching {
+                keyboardHint
+                Spacer(minLength: 4)
+                locateButton
+            }
             if session.atHome { PageMenu(session: session) }
             if session.onBoard {
                 BoardPageMenu(session: session)
             } else {
                 Text(count).foregroundStyle(Theme.muted).font(.system(size: 12, weight: .medium)).monospacedDigit()
                     .padding(.trailing, 6)
+            }
+        }
+    }
+
+    private var keyboardHint: some View {
+        CursorContent(cursor: session.cursor) { id in
+            if let match = session.keyboardMatch(for: id) {
+                HStack(spacing: 7) {
+                    Image(systemName: "keyboard")
+                    Text(match.direction).foregroundStyle(Theme.muted)
+                    Text(verbatim: match.text).lineLimit(1).truncationMode(.middle)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(session.tint)
+                .padding(.horizontal, 10).frame(height: 27)
+                .background(session.tint.opacity(0.08), in: Capsule())
+                .frame(maxWidth: 240, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .help(match.direction + "  ·  " + match.text)
             }
         }
     }
@@ -396,6 +420,7 @@ struct LauncherView: View {
                     Button(session.t(.refresh)) { session.refresh() }.buttonStyle(.plain).fontWeight(.semibold)
                 }
             } else {
+                if compact && session.searching { keyboardHint }
                 Image(systemName: session.hovering == nil ? "cursorarrow" : "hand.draw")
                 CursorContent(cursor: session.cursor) { id in
                     Text(hint(for: id)).lineLimit(1).minimumScaleFactor(0.8)
@@ -552,36 +577,72 @@ private struct PageMenu: View {
     }
 }
 
-private struct FavoriteStrip: View {
+private struct QuickStrip: View {
     @ObservedObject var session: Session
 
     var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "star.fill").foregroundStyle(session.tint)
-                .accessibilityLabel(session.t(.favorites))
-            ForEach(session.favoriteIDs.prefix(14), id: \.self) { id in
-                if let app = session.apps[id] {
-                    Button { session.activate(id) } label: {
-                        Image(nsImage: Icons.image(app)).resizable().frame(width: 37, height: 37)
+        GeometryReader { proxy in
+            let favorites = session.favoriteIDs
+            let recent = session.atHome ? session.lastOpenedIDs : []
+            // Reserve all four slots as soon as the first app appears, so pins
+            // don't keep moving while the history fills up.
+            let limit = recent.isEmpty ? 14 : min(14, max(1, Int((proxy.size.width - 376) / 46)))
+            let labels = !recent.isEmpty && !session.preferences.compactHeader && favorites.count <= limit - 3
+            HStack(spacing: 9) {
+                if !favorites.isEmpty {
+                    heading(.favorites, symbol: "star.fill", showText: labels)
+                    ForEach(favorites.prefix(limit), id: \.self) { id in
+                        shortcut(id, pinned: true)
                     }
-                    .buttonStyle(Press()).help(session.label(id)).accessibilityLabel(session.label(id))
-                    .contextMenu {
-                        Button(session.t(.locate)) { session.locate(id) }
-                        if !session.readOnly { Button(session.t(.unfavorite)) { session.pin(id) } }
+                    if favorites.count > limit {
+                        Menu("+\(favorites.count - limit)") {
+                            ForEach(favorites.dropFirst(limit), id: \.self) { id in
+                                Button(session.label(id)) { session.activate(id) }
+                            }
+                        }.fixedSize()
                     }
-                    .dropDestination(for: URL.self) { urls, _ in session.documents(urls, to: id) }
+                }
+                if !favorites.isEmpty && !recent.isEmpty {
+                    Spacer(minLength: 0)
+                    Rectangle().fill(Theme.line).frame(width: 1, height: 22)
+                    Spacer(minLength: 0)
+                }
+                if !recent.isEmpty {
+                    heading(.recents, symbol: "clock.arrow.circlepath", showText: labels)
+                        .help(session.t(.recentsHint))
+                    ForEach(recent, id: \.self) { id in
+                        shortcut(id, pinned: false)
+                    }
+                }
+                if favorites.isEmpty || recent.isEmpty { Spacer(minLength: 0) }
+            }
+            .padding(.horizontal, 13).frame(height: 46)
+            .background(session.tint.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
+        }
+    }
+
+    private func heading(_ title: Phrase, symbol: String, showText: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(session.tint)
+            if showText { Text(session.t(title)).foregroundStyle(Theme.muted).lineLimit(1) }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .accessibilityElement(children: .ignore).accessibilityLabel(session.t(title))
+    }
+
+    @ViewBuilder private func shortcut(_ id: String, pinned: Bool) -> some View {
+        if let app = session.apps[id] {
+            Button { session.activate(id) } label: {
+                Image(nsImage: Icons.image(app)).resizable().frame(width: 37, height: 37)
+            }
+            .buttonStyle(Press()).help(app.name).accessibilityLabel(app.name)
+            .contextMenu {
+                Button(session.t(.locate)) { session.locate(id) }
+                if !session.readOnly {
+                    Button(session.t(pinned ? .unfavorite : .favorite)) { session.pin(id) }
                 }
             }
-            if session.favoriteIDs.count > 14 {
-                Menu("+\(session.favoriteIDs.count - 14)") {
-                    ForEach(session.favoriteIDs.dropFirst(14), id: \.self) { id in
-                        Button(session.label(id)) { session.activate(id) }
-                    }
-                }.fixedSize()
-            }
-            Spacer()
+            .dropDestination(for: URL.self) { urls, _ in session.documents(urls, to: id) }
         }
-        .padding(.horizontal, 13).frame(height: 46)
-        .background(session.tint.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
     }
 }

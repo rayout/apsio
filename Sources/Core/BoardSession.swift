@@ -323,9 +323,7 @@ extension Session {
     func boardApps(matching term: String) -> [Installed] {
         let filter = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !filter.isEmpty else { return sorted }
-        return sorted.filter {
-            $0.name.localizedStandardContains(filter) || $0.englishName.localizedStandardContains(filter)
-        }
+        return appIndex.results(for: filter, folders: [], label: label).ids.compactMap { apps[$0] }
     }
 
     func saveBoardEditor(app: Installed? = nil) {
@@ -410,6 +408,11 @@ extension Session {
             if book.pages[i].widgets.contains(widget) { book.pages[i].widgets.removeAll { $0 == widget } }
             else { book.pages[i].widgets.append(widget) }
         }
+    }
+
+    func chooseDisk(_ id: String?, on page: UUID) {
+        guard surfacePage?.id == page, surfacePage?.widgets.contains(.disks) == true else { return }
+        changeBoard { book, index in book.pages[index].preferredDisk = id }
     }
 
     func nudgeBoard(_ step: Int, group: UUID? = nil, widget: BoardWidget? = nil) {

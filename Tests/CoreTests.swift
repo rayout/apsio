@@ -19,6 +19,11 @@ struct CoreTests {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent("apsio-\(UUID().uuidString)")
         defer { try? files.removeItem(at: folder) }
+        try await launcherFeatures(in: folder.appendingPathComponent("launcher-features"))
+        if CommandLine.arguments.contains("--features") {
+            print("Features OK — \(total)")
+            return
+        }
         let store = Store(directory: folder)
         func app(_ number: Int, prefix: String = "/Applications") -> Installed {
             Installed(url: URL(fileURLWithPath: "\(prefix)/Sample \(number).app"),
