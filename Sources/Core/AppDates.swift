@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // Keep one entry per bundle, so replacing or moving a copy doesn't make it new.
 // Only successful Apsio launches write a last-opened date. System dates stay in memory.
@@ -21,7 +22,7 @@ struct AppDates {
         return app.bundle == "com.apple.Safari" && (path == safariLink.path || path == safariPath)
     }
 
-    private struct Entry: Codable {
+    private struct Entry: Codable, Sendable {
         let added: Date?
         var opened: Date?
         // Distinguish two installed copies with the same bundle identifier.
@@ -29,23 +30,42 @@ struct AppDates {
         var launches: [Date]?
     }
 
+    private typealias Snapshot = [String: Entry]
+    private static let writer = DispatchQueue(label: "Apsio.app-dates", qos: .utility)
+    private let pending = OSAllocatedUnfairLock<Snapshot?>(initialState: nil)
     private let file: URL
     private var entries: [String: Entry]
     private var hasBaseline: Bool
 
     init(store: Store) {
-        file = store.directory.appendingPathComponent("app-dates.json")
-        let data = try? Data(contentsOf: file)
-        let saved = data.flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) }
+        let url = store.directory.appendingPathComponent("app-dates.json")
+        file = url
+        let data = Self.writer.sync { try? Data(contentsOf: url) }
+        let saved = data.flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         entries = saved ?? [:]
         hasBaseline = saved != nil
     }
 
+    // Keep at most one waiting snapshot per session. In-memory history changes
+    // immediately, even when a previous atomic write is still running.
     private func save() {
-        // This is a rebuildable cache. Failure must not lock or replace the layout.
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? data.write(to: file, options: .atomic)
+        let schedule = pending.withLock { next in
+            let idle = next == nil
+            next = entries
+            return idle
+        }
+        guard schedule else { return }
+        Self.writer.async { [pending, file] in
+            let snapshot = pending.withLock { next -> Snapshot? in
+                defer { next = nil }
+                return next
+            }
+            guard let snapshot, let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
+
+    static func flush() { writer.sync {} }
 
     mutating func observe(_ apps: [Installed], now: Date) {
         var changed = pruneLaunches(at: now) || !hasBaseline
@@ -65,14 +85,19 @@ struct AppDates {
         if changed { save() }
     }
 
-    mutating func opened(_ app: Installed, at date: Date, count: Bool = false) {
-        entries[app.bundle]?.opened = date
-        entries[app.bundle]?.openedID = app.id
+    mutating func opened(_ app: Installed, at date: Date, count: Bool = false, now: Date? = nil) {
+        // A slower, earlier request can complete after a newer one. Keep the
+        // most recent selection and count both successes at their request times.
+        if entries[app.bundle] == nil { entries[app.bundle] = Entry(added: nil) }
+        if (entries[app.bundle]?.opened ?? .distantPast) <= date {
+            entries[app.bundle]?.opened = date
+            entries[app.bundle]?.openedID = app.id
+        }
         if count && !app.bundle.isEmpty {
             if entries[app.bundle]?.launches == nil { entries[app.bundle]?.launches = [] }
             entries[app.bundle]?.launches?.append(date)
         }
-        _ = pruneLaunches(at: date)
+        _ = pruneLaunches(at: now ?? date)
         save()
     }
 

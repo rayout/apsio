@@ -6,14 +6,19 @@ struct Store {
     static let standard = Store(directory: URL.applicationSupportDirectory
         .appendingPathComponent("Apsio", isDirectory: true))
 
+    func readLayout() throws -> Layout {
+        let saved = try JSONDecoder().decode(Layout.self, from: Data(contentsOf: file))
+        try saved.validate()
+        return saved
+    }
+
     func load(_ apps: [Installed]) throws -> Layout {
         if !FileManager.default.fileExists(atPath: file.path) {
             let first = Layout.initial(apps)
             try save(first)
             return first
         }
-        let saved = try JSONDecoder().decode(Layout.self, from: Data(contentsOf: file))
-        try saved.validate()
+        let saved = try readLayout()
         var updated = saved
         updated.reconcile(apps)
         if updated != saved { try save(updated) }

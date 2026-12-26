@@ -51,7 +51,7 @@ struct SettingsView: View {
                 case .gridOptions: grid
                 case .motion: motion
                 case .updates: UpdateSettings(session: session, updates: updates)
-                default: general
+                default: general.onAppear { SystemActions.login(nil, session: session) }
                 }
             }
             .frame(minHeight: 287, alignment: .top)

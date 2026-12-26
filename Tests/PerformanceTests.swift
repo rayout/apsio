@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import os
 
 extension CoreTests {
@@ -16,6 +17,22 @@ extension CoreTests {
         var prefs = Preferences()
         prefs.language = .en
         let s = Session(store: store, catalog: catalog, preferences: prefs) { _, _ in }
+        let version = s.presentation
+        var redraws = 0, viewportResets = 0
+        let observer = s.objectWillChange.sink { redraws += 1 }
+        let viewport = s.resetViewport.sink { viewportResets += 1 }
+        for _ in 0..<12 { s.reset(checkForUpdates: true) }
+        try check("Неизменная Главная не перестраивается при повторном вызове",
+                  redraws == 0 && viewportResets == 12 && s.presentation == version && s.scanTask == nil)
+        s.go(Session.all)
+        s.query = "cafe"
+        s.mark(coffee.id)
+        s.reset()
+        try check("Возврат из поиска очищает запрос и выделение без анимации перелистывания",
+                  s.atHome && s.page == 0 && s.query.isEmpty && s.selection == nil && s.marked.isEmpty &&
+                  s.presentation == version + 1 && viewportResets == 12)
+        observer.cancel()
+        viewport.cancel()
         s.query = "  cafe\n"
         try check("Точное написание выше совпадения без диакритики", s.items == [plain.id, coffee.id])
         s.query = "cafe\u{301}"
@@ -74,6 +91,15 @@ extension CoreTests {
         }
         s.refreshIfNeeded()
         try check("Свежий каталог остаётся в памяти", s.scanTask == nil)
+        s.refreshIfNeeded(now: .distantFuture, afterPresentation: true)
+        let pending = s.scanTask
+        s.refreshIfNeeded(now: .distantFuture, afterPresentation: true)
+        try check("При возврате после паузы несколько вызовов делят отложенное сканирование",
+                  pending != nil && s.scanTask == pending && calls.withLock { $0 } == 0)
+        s.load(catalog)
+        await pending?.value
+        try check("Новое чтение отменяет отложенный скан до обращения к диску",
+                  calls.withLock { $0 } == 0 && s.scanTask == nil)
         s.refreshIfNeeded(now: .distantFuture)
         let job = s.scanTask
         s.refreshIfNeeded(now: .distantFuture)
@@ -106,7 +132,7 @@ extension CoreTests {
         s.mark(coffee.id)
         let fewer = catalog.filter { $0.id != coffee.id }
         s.rescan = { fewer }
-        s.refreshIfNeeded(now: .distantFuture)
+        s.refreshIfNeeded(now: .distantFuture, afterPresentation: true)
         await s.scanTask?.value
         try check("Удаление выделенного значка оставляет доступный результат поиска",
                   s.items == [plain.id] && s.selection == plain.id && s.marked.isEmpty)

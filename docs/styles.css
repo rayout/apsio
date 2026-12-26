@@ -106,7 +106,9 @@ p { color: var(--muted); line-height: 1.6 }
 .cta .icon { width: 20px; height: 20px; stroke-width: 2 }
 .cta:hover { filter: brightness(1.08); transform: translateY(-2px) }
 .version { margin-top: 14px; font-size: .86rem; line-height: 1.45 }
-.version span { margin-inline: 4px }
+.version > span { margin-inline: 4px }
+.version a { padding-block: 7px; color: var(--text); white-space: nowrap }
+.version a span, .version a:hover { color: var(--lime) }
 main { overflow-x: clip }
 .tour { min-width: 0; position: relative }
 .orbit { position: absolute; z-index: -1; pointer-events: none; width: 100%; aspect-ratio: 1824/1276; left: 0; top: 0 }
@@ -159,7 +161,11 @@ figcaption { text-align: center; margin: clamp(18px, 1.8vw, 28px) auto 0; positi
 #caption { font-size: .89rem; margin-top: 12px; color: #aeacb3; min-height: 1.6em }
 
 .pair { display: grid; grid-template-columns: 1fr 1.14fr; column-gap: 9%; row-gap: 42px; align-items: start; padding: clamp(72px, 8.5vw, 125px) 0 }
-#shortcuts { border-top: 1px solid var(--line) }
+.release, #shortcuts { border-top: 1px solid var(--line) }
+.release.pair { padding-block: clamp(36px, 5vw, 72px); align-items: center; scroll-margin-top: 20px; row-gap: 16px }
+.release h2 { font-size: clamp(31px, 3.2vw, 48px); line-height: 1.08; letter-spacing: -.042em; margin: 14px 0 0 }
+.release .release-copy p { max-width: 46ch; text-wrap: pretty }
+.release-copy a { margin-top: 11px }
 h2 { font-size: clamp(42px, 4.65vw, 72px); line-height: 1.04; margin: 20px 0 }
 h3 { font-weight: 580; letter-spacing: -.025em; font-size: 1.35rem }
 .pair p { max-width: 39ch }
@@ -170,7 +176,8 @@ h3 { font-weight: 580; letter-spacing: -.025em; font-size: 1.35rem }
 dd { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem }
 kbd { background: linear-gradient(#2b2b30,#212125); color: #e8e7ea; border: 1px solid #ffffff24; box-shadow: 0 2px 0 #ffffff36; padding: 2px 9px; min-width: 33px; text-align: center; font: 500 .94rem/1.65 var(--font); border-radius: 7px }
 .install { padding: clamp(40px, 5.2vw, 78px); border-radius: 34px; background: radial-gradient(ellipse at 2% 110%, #3b442a, transparent 57%), #1a1b19; border: 1px solid var(--line); align-items: center }
-.install .cta { margin-top: 26px }
+.downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin-top: 26px }
+.downloads a.text-link { min-height: 44px; white-space: nowrap }
 .install .steps p { margin: .9em 0; max-width: 46ch }
 .steps p + p { font-size: .93rem }
 .text-link { display: inline-flex; gap: 6px; font-size: .95rem; font-weight: 600; padding-block: 4px }

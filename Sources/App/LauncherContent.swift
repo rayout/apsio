@@ -31,13 +31,36 @@ final class LauncherContent {
         cleanup = nil
         guard !installed else { return }
         let view = NSHostingView(rootView: LauncherView(session: session, sessionPointer: pointer, updates: updates))
+        view.wantsLayer = true
         view.safeAreaRegions = []
         view.sizingOptions = []
         window.contentView = view
         installed = true
     }
 
+    // Keep the window fully opaque and interactive from the first frame.
+    // A replacement animation always starts from the same readable opacity.
+    private let appearanceKey = "Apsio.appearance"
+
+    func animateAppearance() {
+        guard let layer = window.contentView?.layer else { return }
+        let duration = session.preferences.motion.duration(
+            .window, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        guard duration > 0 else {
+            layer.removeAnimation(forKey: appearanceKey)
+            return
+        }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.84
+        fade.toValue = 1.0
+        fade.duration = duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(fade, forKey: appearanceKey)
+    }
+
     func scheduleTrim(after delay: Duration = .seconds(15)) {
+        window.contentView?.layer?.removeAnimation(forKey: appearanceKey)
         cleanup?.cancel()
         guard installed else { return }
         cleanup = Task { [weak self] in

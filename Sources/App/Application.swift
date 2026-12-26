@@ -166,7 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var statusItem: NSStatusItem?
     var hasMenuIcon: Bool { statusItem != nil }
     private let shortcut = Shortcut()
-    private var returningToFront = false
+    private var pendingReopen: ContinuousClock.Instant?
+    private var requestedFocus = false
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
@@ -213,32 +214,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func startLauncher() {
         #if WINDOW_TESTS
         if CommandLine.arguments.contains("--relay-check") { exit(2) }
-        #endif
-        let preferences = Preferences(from: defaults)
-        #if WINDOW_TESTS
-        session = Session(store: WindowTests.store, catalog: WindowTests.catalog, preferences: preferences, open: WindowTests.open)
-        let testCatalog = WindowTests.catalog
-        session.rescan = { testCatalog }
+        let store = WindowTests.store
+        let cache = CatalogCache(directory: store.directory.appendingPathComponent("Cache"))
+        let discover: @Sendable () -> [Installed] = { WindowTests.catalog }
         #else
-        session = Session(store: .standard, catalog: Catalog.scan(), preferences: preferences, open: SystemActions.open)
-        session.runningBundles = {
-            Set(NSWorkspace.shared.runningApplications.compactMap { $0.isTerminated ? nil : $0.bundleIdentifier })
-        }
+        let store = Store.standard
+        let cache = CatalogCache.standard
+        let discover: @Sendable () -> [Installed] = { Catalog.scan() }
         #endif
-
-        applyIconMode(preferences.desktop.icons)
-        window = LauncherWindow(contentRect: NSRect(x: 0, y: 0, width: Theme.width, height: Theme.height),
-                                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView, .resizable],
-                                backing: .buffered, defer: false)
-        window.session = session
-        window.delegate = self
+        // Check for a usable preview only after routing duplicate instances.
+        // A missing or invalid cache takes the ordinary full scan path.
+        let scan = Task.detached(priority: .userInitiated) {
+            cache.start(in: store, scan: discover)
+        }
+        let preferences = Preferences(from: defaults)
+        let window = LauncherWindow(contentRect: NSRect(x: 0, y: 0, width: Theme.width, height: Theme.height),
+                                    styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView, .resizable],
+                                    backing: .buffered, defer: false)
         window.minSize = NSSize(width: Theme.width, height: Theme.height)
         window.collectionBehavior = [.fullScreenPrimary]
         window.isOpaque = false
-        session.hide = { [weak self] in
-            self?.window.orderOut(nil)
-            self?.content.scheduleTrim()
-        }
         window.title = "Apsio"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -246,6 +241,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.animationBehavior = .none
+        Task { @MainActor in
+            let start = await scan.value
+            #if WINDOW_TESTS
+            let open: Session.Opener = WindowTests.open
+            #else
+            let open: Session.Opener = SystemActions.open
+            #endif
+            session = Session(store: store, catalog: start.apps, preferences: preferences,
+                              cache: cache, previewLayout: start.previewLayout, open: open)
+            session.rescan = discover
+            finishLauncher(window: window, preferences: preferences)
+        }
+    }
+
+    private func finishLauncher(window: LauncherWindow, preferences: Preferences) {
+        #if !WINDOW_TESTS
+        session.runningBundles = {
+            Set(NSWorkspace.shared.runningApplications.compactMap { $0.isTerminated ? nil : $0.bundleIdentifier })
+        }
+        #endif
+
+        self.window = window
+        window.session = session
+        window.delegate = self
+        applyIconMode(preferences.desktop.icons)
+        session.hide = { [weak self] in
+            self?.window.orderOut(nil)
+            self?.content.scheduleTrim()
+        }
+        session.restoreAfterLaunchFailure = { [weak self] in self?.presentWindow() }
         setAppearance(preferences.theme)
         session.preferencesChanged = { [weak self] previous, next in
             guard let self else { return }
@@ -274,7 +299,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         session.openDocuments = { urls, item, done in SystemActions.launch(urls, using: item, completion: done) }
         session.openWebsite = { NSWorkspace.shared.open($0) }
         #endif
-        SystemActions.login(nil, session: session)
         content = LauncherContent(window: window, session: session, pointer: window.pointer, updates: updates)
         content.prepare()
         window.setContentSize(NSSize(width: Theme.width, height: Theme.height))
@@ -321,17 +345,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func windowDidBecomeKey(_ notification: Notification) { content?.prepare() }
 
     func applicationWillBecomeActive(_ notification: Notification) {
-        // Launch Services can activate a background window just before delivering its
-        // reopen event. Keep that activation distinct from opening an already focused app.
-        returningToFront = window?.isVisible == true
-    }
-
-    func applicationDidBecomeActive(_ notification: Notification) {
-        DispatchQueue.main.async { [weak self] in self?.returningToFront = false }
+        // Launch Services may unhide and focus the window a run-loop turn
+        // before delivering the matching reopen. Consume that activation once.
+        pendingReopen = !requestedFocus && window?.isVisible == true ? .now : nil
+        requestedFocus = false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard session != nil else { return false }
+        let returningToFront = pendingReopen.map { $0.duration(to: .now) < .milliseconds(200) } ?? false
+        pendingReopen = nil
         // A Dock replacement preview has its own “return to launcher” flow.
         if session.showingSettings && session.pane == .dockApps {
             session.toggleSettings()
@@ -358,10 +381,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationWillResignActive(_ notification: Notification) {
+        pendingReopen = nil
+        requestedFocus = false
         if let window, window.pointer.tracking { window.pointer.cancel(session) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppDates.flush()
+        CatalogCache.flush()
         #if WINDOW_TESTS
         WindowTests.cleanUpManualRun()
         #endif
@@ -370,12 +397,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func show() {
+        if !session.modal { session.reset(checkForUpdates: true) }
+        presentWindow()
+    }
+
+    private func presentWindow() {
         let appearing = (!window.isVisible || NSApp.isHidden) && !window.isMiniaturized &&
             !window.styleMask.contains(.fullScreen) && !session.preferences.fullscreen
-        if !session.modal { session.reset(checkForUpdates: true) }
         content.prepare()
         if window.isMiniaturized { window.deminiaturize(nil) }
-        if window.attachedSheet != nil { window.makeKeyAndOrderFront(nil); NSApp.activate(); return }
+        if window.attachedSheet != nil { bringWindowForward(); return }
         if !window.isVisible || !NSApp.isActive, let display = NSScreen.screens.first(where: {
             $0.frame.contains(NSEvent.mouseLocation)
         }), display != window.screen {
@@ -383,21 +414,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             window.setFrameOrigin(NSPoint(x: frame.midX - window.frame.width / 2,
                                           y: frame.midY - window.frame.height / 2))
         }
-        let duration = session.preferences.motion.duration(
-            .window, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        )
-        if appearing { window.alphaValue = duration > 0 ? 0 : 1 }
         if NSApp.isHidden { NSApp.unhide(nil) }
+        bringWindowForward()
+        if !session.modal && window.firstResponder !== window { window.makeFirstResponder(nil) }
+        if appearing { content.animateAppearance() }
+    }
+
+    private func bringWindowForward() {
+        pendingReopen = nil
+        requestedFocus = !NSApp.isActive
         window.makeKeyAndOrderFront(nil)
-        if !session.modal { window.makeFirstResponder(nil) }
-        NSApp.activate()
-        if appearing && duration > 0 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = duration
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                window.animator().alphaValue = 1
-            }
-        }
+        // A menu-bar app opened from a hardware key can appear without keyboard
+        // focus when the foreground app hasn't yielded activation.
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
     }
 
     private func setAppearance(_ theme: Appearance) {
@@ -469,8 +498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let window, window.isVisible {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.window.isVisible else { return }
-                self.window.makeKeyAndOrderFront(nil)
-                NSApp.activate()
+                self.bringWindowForward()
             }
         }
     }

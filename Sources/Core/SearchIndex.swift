@@ -1,7 +1,7 @@
 import Foundation
 
 /// Search keys are independent of the layout. Moving an icon never reindexes the catalog.
-struct SearchIndex {
+final class SearchIndex {
     /// Map physical keys, not sounds. Never change the field editor, the current
     /// input source, pasted URLs or strings that mix alphabets.
     struct Alternate: Equatable {

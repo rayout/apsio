@@ -203,6 +203,9 @@ struct ApplicationGrid: View {
             let next = transition(from: old, to: new)
             if next != nil || turn != nil { turn = next }
         }
+        .onReceive(session.resetViewport) { _ in
+            if turn != nil { turn = nil }
+        }
     }
 
     // Measure the stable viewport once. A moving tile can otherwise report its

@@ -18,7 +18,14 @@ struct CoreTests {
     static func main() async throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent("apsio-\(UUID().uuidString)")
-        defer { try? files.removeItem(at: folder) }
+        defer { AppDates.flush(); CatalogCache.flush(); try? files.removeItem(at: folder) }
+        if !CommandLine.arguments.contains("--features") {
+            try await startupTests(in: folder.appendingPathComponent("startup"))
+            if CommandLine.arguments.contains("--startup") {
+                print("Startup OK — \(total)")
+                return
+            }
+        }
         try await launcherFeatures(in: folder.appendingPathComponent("launcher-features"))
         if CommandLine.arguments.contains("--features") {
             print("Features OK — \(total)")

@@ -23,6 +23,11 @@ struct Installed: Identifiable, Equatable, Sendable {
         id = "app:" + url.path
         englishName = url.deletingPathExtension().lastPathComponent
     }
+
+    func hasSameSearchKeys(as other: Installed) -> Bool {
+        id == other.id && bundle == other.bundle && name == other.name &&
+            englishName == other.englishName && names == other.names
+    }
 }
 
 enum Catalog {

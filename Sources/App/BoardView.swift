@@ -97,6 +97,7 @@ struct HomeGrid: View {
     @ObservedObject var session: Session
     @ObservedObject var cursor: Session.Cursor
     let page: BoardPage
+    let pointer: GridPointer
     private enum Anchor: Hashable { case top, row(Int) }
 
     var body: some View {
@@ -148,6 +149,11 @@ struct HomeGrid: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: session.page) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
                 .onChange(of: session.presentation) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
+                .onReceive(session.resetViewport) { _ in
+                    if pointer.scrollAreas[page.id]?.canScrollUp == true {
+                        reader.scrollTo(Anchor.top, anchor: .top)
+                    }
+                }
                 .onChange(of: session.boardCursor, initial: true) { _, id in
                     if let id { reader.scrollTo(id) }
                 }

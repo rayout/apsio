@@ -7,6 +7,7 @@ import Darwin
 struct Performance {
     static func main() throws {
         if CommandLine.arguments.contains("--model") { try model(); return }
+        if CommandLine.arguments.contains("--startup") { startup(); return }
         let app = NSApplication.shared
         _ = app.setActivationPolicy(.accessory)
         app.finishLaunching()
@@ -59,9 +60,72 @@ struct Performance {
         }
     }
 
+    // Measure preparation of the model separately from AppKit, activation and
+    // the time taken by the target application. Never launch an external app.
+    private static func startup() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("apsio-start-\(UUID())")
+        defer {
+            AppDates.flush()
+            CatalogCache.flush()
+            try? FileManager.default.removeItem(at: root)
+        }
+        var prefs = Preferences()
+        prefs.language = .en
+        prefs.popularityDays = 7
+        for n in [250, 1000] {
+            let store = Store(directory: root.appendingPathComponent("\(n)"))
+            var apps = fixture(n)
+            let session = Session(store: store, catalog: apps, preferences: prefs) { _, done in done(true) }
+            session.query = "p"
+            let matches = session.items
+            precondition(!matches.isEmpty)
+            session.query = ""
+            var search = [Double](), opened = [Double]()
+            for i in 0..<24 {
+                apps[1].lastUsed = Date(timeIntervalSince1970: Double(1000 + i))
+                session.load(apps)
+                let key = now()
+                session.query = "p"
+                search.append(now() - key)
+                precondition(session.items == matches)
+                session.query = ""
+                let click = now()
+                session.activate(apps[0].id)
+                opened.append(now() - click)
+                precondition(session.launchCount(apps[0].id) == i + 1)
+            }
+            report("model.\(n).firstKeyAfterDateChange", search)
+            report("model.\(n).successfulLaunchCallback", opened)
+        }
+        measureCatalog(root: root, preferences: prefs)
+    }
+
+    private static func measureCatalog(root: URL, preferences: Preferences) {
+        let store = Store(directory: root.appendingPathComponent("catalog"))
+        let cache = CatalogCache(directory: root.appendingPathComponent("cache"))
+        func scan() -> [Installed] { Catalog.scan(roots: [Catalog.roots[0], Catalog.roots[3]]) }
+        let apps = scan()
+        let initial = Session(store: store, catalog: apps, preferences: preferences, cache: cache) { _, _ in }
+        CatalogCache.flush()
+        AppDates.flush()
+        let expected = initial.grid
+        precondition(!expected.isEmpty)
+        print("catalog.systemApps=\(apps.count)")
+        measure("catalog.scanAndModel", 12) { _ in
+            let live = Session(store: store, catalog: scan(), preferences: preferences) { _, _ in }
+            precondition(live.grid == expected)
+        }
+        measure("catalog.previewAndModel", 12) { _ in
+            let start = cache.start(in: store) { preconditionFailure("Expected a valid catalog preview") }
+            let preview = Session(store: store, catalog: start.apps, preferences: preferences,
+                                  cache: cache, previewLayout: start.previewLayout) { _, _ in }
+            precondition(preview.grid == expected)
+        }
+    }
+
     private static func model() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("apsio-model-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer { AppDates.flush(); try? FileManager.default.removeItem(at: root) }
         for n in [250, 1000] {
             let store = Store(directory: root.appendingPathComponent("\(n)"))
             let catalog = fixture(n)
@@ -154,6 +218,47 @@ struct Performance {
         print("system apps=\(apps.count) pages=\(s.pageCount) window=\(window.isVisible)")
         report("ui.scan", [scanned - start])
         report("ui.initial", [first - start])
+        if CommandLine.arguments.contains("--open") {
+            // Focus-independent reopen timing, including the SwiftUI layout and layer commit.
+            func reopen(_ label: String) {
+                settle(0.35)
+                var elapsed: [Double] = []
+                for _ in 0..<24 {
+                    window.orderOut(nil)
+                    content.scheduleTrim()
+                    settle(0.03)
+                    let t = now()
+                    autoreleasepool {
+                        s.reset(checkForUpdates: true)
+                        content.prepare()
+                        window.order(.below, relativeTo: 0)
+                        render()
+                    }
+                    elapsed.append(now() - t)
+                    settle(0.03)
+                }
+                precondition(s.atHome && window.isVisible && content.installed)
+                report(label, elapsed)
+            }
+            reopen("ui.open.plain")
+            s.preferences.compactHeader = true
+            s.editBoard(.group)
+            s.boardDraft?.name = "Studio"
+            s.saveBoardEditor()
+            guard let group = s.homePage?.groups.first?.id, let app = apps.first else { fatalError("Missing test group") }
+            s.addHomeShortcut(app, group: group)
+            s.clearSelection()
+            precondition(s.hasHomeContent)
+            render()
+            reopen("ui.open.group")
+            s.toggleWidget(.week)
+            render()
+            reopen("ui.open.widget")
+            memory("ui.open.end")
+            window.close()
+            print("Open profile OK")
+            return
+        }
         // Give the transient AppKit/Metal startup allocations time to settle on both builds.
         settle(1.3)
         memory("ui.home")

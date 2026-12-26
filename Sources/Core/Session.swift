@@ -45,10 +45,20 @@ final class Session: ObservableObject {
     let store: Store
     let open: Opener
     @Published private(set) var layout = Layout()
-    @Published private(set) var apps: [String: Installed] = [:]
-    @Published private(set) var sorted: [Installed] = []
+    // Both views of the catalog are published together by setCatalog.
+    private(set) var apps: [String: Installed] = [:]
+    private(set) var sorted: [Installed] = []
     @Published private(set) var locked = false
-    @Published private(set) var busy = false
+    // At most one request owns the current presentation. Older requests can
+    // still finish and contribute to history after another shortcut press.
+    private final class Launch {
+        let started = Date()
+        var completed = false
+        var hidden = false
+    }
+    private var pendingLaunch: Launch?
+    var busy: Bool { pendingLaunch != nil }
+    var restoreAfterLaunchFailure: () -> Void = {}
     @Published private(set) var group = Layout.home
     @Published private(set) var page = 0
     // Arrow keys within one page only affect the cursor, its hint and the selected cells.
@@ -163,11 +173,37 @@ final class Session: ObservableObject {
         if suggestedIDs != candidates { suggestedIDs = candidates }
     }
 
-    private func didOpen(_ app: Installed) {
-        dates.opened(app, at: Date(), count: preferences.rankByLaunches)
-        rebuildSections()
-        hide()
-        reset()
+    private func launch(_ app: Installed, documents: [URL] = []) {
+        let request = Launch()
+        let isDrop = !documents.isEmpty
+        let countLaunch = preferences.rankByLaunches
+        pendingLaunch = request
+        let finish: @MainActor (Bool) -> Void = { [weak self] success in
+            guard let self, !request.completed else { return }
+            request.completed = true
+            let current = self.pendingLaunch === request
+            if current { self.pendingLaunch = nil }
+            if success {
+                self.dates.opened(app, at: request.started, count: countLaunch && self.preferences.rankByLaunches, now: Date())
+                self.rebuildSections()
+            }
+            guard current, !self.modal else { return }
+            if success {
+                if !request.hidden { self.hide() }
+                self.reset()
+            } else {
+                self.notice = Notice(key: isDrop ? .dropFailed : .launchFailed, context: app.name)
+                if request.hidden { self.restoreAfterLaunchFailure() }
+            }
+        }
+        if isDrop { openDocuments(documents, app, finish) }
+        else { open(app, finish) }
+        // A synchronous validation error keeps the original query and window.
+        // Do not wait for Launch Services to finish starting a slow application.
+        if pendingLaunch === request {
+            request.hidden = true
+            hide()
+        }
     }
 
     func dateLabel(_ id: String) -> String? {
@@ -311,15 +347,27 @@ final class Session: ObservableObject {
     }
     private var previousPage = 0
     private var lastScan = Date.distantPast
+    private let catalogCache: CatalogCache?
     var hide: () -> Void = {}
 
-    init(store: Store, catalog: [Installed], preferences: Preferences = Preferences(), open: @escaping Opener) {
+    init(store: Store, catalog: [Installed], preferences: Preferences = Preferences(),
+         cache: CatalogCache? = nil, previewLayout: Layout? = nil, open: @escaping Opener) {
         self.preferences = preferences
         strings = Strings(preferences.language)
         self.store = store
+        catalogCache = cache
         dates = AppDates(store: store)
         self.open = open
-        load(catalog)
+        if let previewLayout {
+            // Do not reconcile or write layout/history using possibly stale apps.
+            // Leave lastScan in the distant past for the first show to refresh.
+            localizeCatalog(catalog)
+            layout = previewLayout
+            indexLayout(rebuildTree: true)
+            rebuildSections()
+        } else {
+            load(catalog)
+        }
         if !preferences.hideHomeExtras { loadHome() }
         if preferences.showBoards { loadBoards() }
     }
@@ -449,11 +497,22 @@ final class Session: ObservableObject {
         setCatalog(Catalog.localized(catalog, for: strings.language))
     }
 
-    private func setCatalog(_ localized: [Installed]) {
+    @discardableResult
+    private func setCatalog(_ localized: [Installed]) -> Bool {
+        // A Spotlight date change does not change searchable text, identity
+        // or ranking. Keep the existing index and the current search results.
+        let changed = !sorted.elementsEqual(localized, by: { $0.hasSameSearchKeys(as: $1) })
+        if changed || group == Self.recent || group == Self.suggestions {
+            objectWillChange.send()
+            contentVersion &+= 1
+        }
         sorted = localized
         apps = Dictionary(uniqueKeysWithValues: localized.lazy.map { ($0.id, $0) })
-        allIDs = localized.map(\.id)
-        searchIndex = nil
+        if changed {
+            allIDs = localized.map(\.id)
+            searchIndex = nil
+        }
+        return changed
     }
 
     func load(_ catalog: [Installed]) {
@@ -465,13 +524,17 @@ final class Session: ObservableObject {
     private func applyCatalog(_ localized: [Installed], preservingContext: Bool, reloadLayout: Bool) {
         let before = layout
         let previousSelection = selection
+        // The preview already loaded and validated the layout. With identical
+        // membership even its first verification can skip a second disk read.
+        let firstScan = lastScan == .distantPast
         let needsLayout = reloadLayout || locked || localized.count != apps.count ||
             localized.contains { apps[$0.id]?.bundle != $0.bundle }
         lastScan = Date()
         if !needsLayout && localized == sorted {
+            if firstScan { dates.observe(sorted, now: lastScan) }
             rebuildSections()
         } else {
-            setCatalog(localized)
+            let searchChanged = setCatalog(localized)
             if needsLayout {
                 do {
                     // Read the latest layout here, after the scan. Edits made while scanning win.
@@ -486,12 +549,11 @@ final class Session: ObservableObject {
                 }
                 indexLayout(rebuildTree: true)
                 if before != layout { previous = []; following = [] }
-            } else {
-                contentVersion &+= 1
             }
             dates.observe(sorted, now: lastScan)
             rebuildSections()
-            updateSearchResults()
+            if searchChanged || needsLayout { updateSearchResults() }
+            if searchChanged && !locked { catalogCache?.save(sorted) }
         }
         if !catalogView && layout.contents[group] == nil { group = Layout.home }
         if page >= pageCount { page = pageCount - 1 }
@@ -511,11 +573,11 @@ final class Session: ObservableObject {
     private(set) var scanTask: Task<Void, Never>?
     private var reloadRequested = false
 
-    func refreshIfNeeded(now: Date = Date()) {
-        if now.timeIntervalSince(lastScan) > 60 { refresh(manual: false) }
+    func refreshIfNeeded(now: Date = Date(), afterPresentation: Bool = false) {
+        if now.timeIntervalSince(lastScan) > 60 { refresh(manual: false, afterPresentation: afterPresentation) }
     }
 
-    func refresh(manual: Bool = true) {
+    func refresh(manual: Bool = true, afterPresentation: Bool = false) {
         if scanTask != nil {
             if manual { reloadRequested = true }
             return
@@ -523,12 +585,18 @@ final class Session: ObservableObject {
         reloadRequested = manual
         let language = strings.language
         let scan = rescan
-        let worker = Task.detached(priority: manual ? .userInitiated : .utility) {
-            let catalog = scan()
-            return (catalog, Catalog.localized(catalog, for: language))
-        }
         scanTask = Task { [weak self] in
-            let (catalog, localized) = await worker.value
+            // Metadata queries share services with icon lookup. Give the first
+            // frames priority after idle, even when animations are turned off.
+            if afterPresentation && self?.reloadRequested == false {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+            guard !Task.isCancelled, self != nil else { return }
+            let priority: TaskPriority = self?.reloadRequested == true ? .userInitiated : .utility
+            let (catalog, localized) = await Task.detached(priority: priority) {
+                let catalog = scan()
+                return (catalog, Catalog.localized(catalog, for: language))
+            }.value
             guard let self, !Task.isCancelled else { return }
             self.scanTask = nil
             let current = self.strings.language
@@ -537,17 +605,28 @@ final class Session: ObservableObject {
         }
     }
 
-    // A reset starts a new presentation, even when the previous page was still moving.
+    // A jump back to the start page must not animate like a manual page turn.
+    // If we're already there, only the scroll position or a pending transition
+    // might need resetting. Do not invalidate the entire grid in that case.
     @Published private(set) var presentation = 0
+    let resetViewport = PassthroughSubject<Void, Never>()
 
     func reset(checkForUpdates: Bool = false) {
-        presentation += 1
+        pendingLaunch = nil
+        let start = boardState?.book.start
+        let target = start == nil ? Layout.home : Self.boards
+        let samePage = group == target && page == 0 && query.isEmpty &&
+            (start == nil || start == currentBoard?.id)
+        let version = contentVersion
         cancel()
-        if let start = boardState?.book.start {
-            go(Self.boards)
-            selectBoard(start)
-        } else { go(Layout.home) }
-        if checkForUpdates { refreshIfNeeded() }
+        go(target)
+        if let start, currentBoard?.id != start { selectBoard(start) }
+        if samePage && version == contentVersion {
+            resetViewport.send()
+        } else {
+            presentation &+= 1
+        }
+        if checkForUpdates { refreshIfNeeded(afterPresentation: true) }
     }
 
     func go(_ destination: String) {
@@ -646,16 +725,7 @@ final class Session: ObservableObject {
         if let site = website(id)?.site { visit(site); return }
         if layout.titles[id] != nil { go(id); return }
         guard let app = apps[id] else { return }
-        busy = true
-        open(app) { [weak self] success in
-            guard let self else { return }
-            self.busy = false
-            if success {
-                self.didOpen(app)
-            } else {
-                self.notice = Notice(key: .launchFailed, context: app.name)
-            }
-        }
+        launch(app)
     }
 
     @discardableResult
@@ -919,13 +989,7 @@ extension Session {
         guard !modal, !busy, let app = apps[id], !urls.isEmpty,
               urls.allSatisfy({ $0.isFileURL && $0.pathExtension.lowercased() != "app" })
         else { return false }
-        busy = true
-        openDocuments(urls, app) { [weak self] success in
-            guard let self else { return }
-            self.busy = false
-            if success { self.didOpen(app) }
-            else { self.notice = Notice(key: .dropFailed, context: app.name) }
-        }
+        launch(app, documents: urls)
         return true
     }
 }

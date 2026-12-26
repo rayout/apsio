@@ -48,7 +48,7 @@ enum WindowTests {
     static let store = Store(directory: FileManager.default.temporaryDirectory
         .appendingPathComponent("apsio-window-\(runID.uuidString)"))
     // Capture only built-in macOS apps. Other installed apps remain private.
-    static let catalog = Catalog.scan(roots: [Catalog.roots[0], Catalog.roots[3]]).map { app in
+    nonisolated static let catalog = Catalog.scan(roots: [Catalog.roots[0], Catalog.roots[3]]).map { app in
         var sample = app
         sample.added = nil
         let ages = ["Digital Color Meter": 100, "Grapher": 70, "Screenshot": 36]
@@ -82,6 +82,8 @@ enum WindowTests {
     static var pinFrame: CGRect?
     static var opened = false
     static var deliveredFiles: [URL] = []
+    private static var deferOpen = false
+    private static var launchReply: (@MainActor (Bool) -> Void)?
 
     // Neither the Finder nor the user's physical disks are targets in the test bundle.
     nonisolated static let sampleDisks = OSAllocatedUnfairLock(initialState: [
@@ -98,6 +100,7 @@ enum WindowTests {
 
     static func open(_ item: Installed, completion: @escaping @MainActor (Bool) -> Void) {
         requests.append(item.url)
+        if deferOpen { launchReply = completion; return }
         if arguments.contains("--launch-calculator"), item.url.path == "/System/Applications/Calculator.app" {
             SystemActions.open(item) { success in opened = success; completion(success) }
         } else {
@@ -1117,6 +1120,14 @@ enum WindowTests {
         await waitForWindow { window.pointer.scrollAreas[homeID]?.canScrollUp == true }
         try check("Колесо сначала прокручивает содержимое", session.page == 0 &&
                   window.pointer.scrollAreas[homeID]?.canScrollUp == true)
+        let presentation = session.presentation
+        session.hide()
+        delegate.show()
+        await waitForWindow { window.pointer.scrollAreas[homeID]?.canScrollUp == false }
+        try check("Повторный показ возвращает прокрученную Главную к началу без перестройки сетки",
+                  session.page == 0 && session.presentation == presentation &&
+                  window.pointer.scrollAreas[homeID]?.canScrollUp == false &&
+                  window.pointer.scrollAreas[homeID]?.canScrollDown == true)
         wheel(window, -60)
         await waitForWindow { window.pointer.scrollAreas[homeID]?.canScrollDown == false }
         await settle()
@@ -1245,7 +1256,7 @@ enum WindowTests {
         guard Bundle.main.bundleIdentifier == "local.projectresume.launcher.windowtests" else {
             throw Issue("Для проверки нужна изолированная сборка")
         }
-        func request(visible: Bool, copy: URL? = nil) async throws {
+        func request(visible: Bool, copy: URL? = nil, settleAfter: Bool = true) async throws {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             process.arguments = copy.map { ["-n", "-W", $0.path, "--args", "--relay-check"] } ?? [Bundle.main.bundlePath]
@@ -1254,25 +1265,40 @@ enum WindowTests {
                 try await Task.sleep(nanoseconds: 50_000_000)
                 if !process.isRunning && window.isVisible == visible && (!visible || window.isKeyWindow) { break }
             }
-            await settle()
+            if settleAfter { await settle() }
             let via = copy == nil ? "Повторный open" : "Вторая копия"
             try check(visible ? via + " показывает одно окно" : via + " прячет окно и оставляет процесс",
                       !process.isRunning && process.terminationStatus == 0 &&
                       window.isVisible == visible && (!visible || window.isKeyWindow) &&
                       NSApp.windows.filter { $0 is LauncherWindow }.count == 1 && window === delegate.window)
         }
-        try check("Холодный запуск открыл Apsio", window.isVisible)
-        if !window.isKeyWindow || !NSApp.isActive {
-            try await request(visible: true)
-            try check("Фоновое окно возвращается на передний план", window.isKeyWindow && NSApp.isActive)
-        }
+        await waitForWindow { window.isKeyWindow && NSApp.isActive }
+        try check("Холодный запуск открыл Apsio с фокусом клавиатуры",
+                  window.isVisible && window.isKeyWindow && NSApp.isActive)
+        // Deactivate alone can leave a menu-bar app active with no key window.
+        NSApp.hide(nil)
+        await waitForWindow { NSApp.isHidden && !NSApp.isActive }
+        NSApp.unhideWithoutActivation()
+        await waitForWindow { window.isVisible && !NSApp.isHidden }
+        try check("Окно перед повторным вызовом видно на заднем плане",
+                  window.isVisible && !window.isKeyWindow && !NSApp.isActive)
+        try await request(visible: true)
+        try check("Фоновое окно возвращается на передний план", window.isKeyWindow && NSApp.isActive)
         try await request(visible: false)
         try await request(visible: true)
         NSApp.hide(nil)
         await settle()
         try check("Приложение скрыто через macOS", NSApp.isHidden)
-        try await request(visible: true)
+        try await request(visible: true, settleAfter: false)
         try check("Скрытое через macOS приложение снова видно", !NSApp.isHidden && window.isVisible)
+        try await request(visible: false)
+        try await request(visible: true)
+        NSApp.hide(nil)
+        await waitForWindow { NSApp.isHidden && !NSApp.isActive }
+        delegate.toggleLauncher()
+        await waitForWindow { window.isKeyWindow && NSApp.isActive }
+        try check("Вызов через обработчик клавиши возвращает окно с фокусом",
+                  !NSApp.isHidden && window.isVisible && window.isKeyWindow && NSApp.isActive)
         session.begin(.create(parent: Layout.home, items: []))
         session.draft = "Черновик"
         try await request(visible: false)
@@ -1301,7 +1327,101 @@ enum WindowTests {
         let copies = NSRunningApplication.runningApplications(withBundleIdentifier: "local.projectresume.launcher.windowtests")
         try check("Два пути оставляют только исходный процесс", copies.count == 1 &&
                   copies.first?.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+        try await checkRapidToggle(delegate)
         try check("Раскладка сохранена и других запусков нет", requests.isEmpty && before == (try? Data(contentsOf: store.file)))
+    }
+
+    // Exercise the real window and its delegate. Hold the system reply instead
+    // of opening an application or a document outside the fixture.
+    private static func checkPendingLaunch(_ delegate: AppDelegate) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        let original = try Data(contentsOf: store.file)
+        guard let safari = catalog.first(where: { $0.englishName == "Safari" }) else { throw Issue("Missing fixture") }
+        deferOpen = true
+        defer { deferOpen = false; launchReply = nil }
+        session.query = "Safari"
+        session.activate(session.selection)
+        try check("Окно скрывается сразу, пока система ещё запускает приложение",
+                  !window.isVisible && session.busy && requests == [safari.url] && launchReply != nil)
+        delegate.toggleLauncher()
+        await waitForWindow { window.isKeyWindow }
+        session.createFolder()
+        session.draft = "Черновик"
+        launchReply?(true)
+        await settle()
+        try check("Повторный вызов и ввод в редакторе переживают запоздалый ответ",
+                  !session.busy && window.isKeyWindow && window.isVisible && session.modal && session.draft == "Черновик")
+        session.cancel()
+        launchReply = nil
+        session.query = "Safari"
+        session.activate(session.selection)
+        try check("Следующий запуск принят", !window.isVisible && launchReply != nil && requests.count == 2)
+        launchReply?(false)
+        await waitForWindow { window.isKeyWindow }
+        try check("При отказе системы вернулось одно активное окно с запросом и ошибкой",
+                  window.isVisible && window.isKeyWindow && session.query == "Safari" && session.selection == safari.id &&
+                  session.notice?.key == .launchFailed && NSApp.windows.filter { $0 is LauncherWindow }.count == 1)
+        launchReply = nil
+        let file = store.directory.appendingPathComponent("Demo.txt")
+        session.openDocuments = { urls, item, reply in
+            if item.id == safari.id && urls == [file] { launchReply = reply }
+        }
+        try check("Передача документа скрыла окно до ответа",
+                  session.documents([file], to: safari.id) && !window.isVisible && launchReply != nil)
+        delegate.toggleLauncher()
+        await waitForWindow { window.isKeyWindow }
+        session.query = "Notes"
+        launchReply?(true)
+        await settle()
+        try check("Ответ на передачу документа сохраняет новый поиск и раскладку",
+                  window.isVisible && window.isKeyWindow && session.query == "Notes" &&
+                  session.notice == nil && (try? Data(contentsOf: store.file)) == original)
+    }
+
+    private static func checkRapidToggle(_ delegate: AppDelegate) async throws {
+        let window = delegate.window!
+        let session = delegate.session!
+        // Keep only an edge of the fixture onscreen during rapid toggles.
+        window.hasShadow = false
+        if let screen = window.screen {
+            window.setFrameOrigin(.init(x: screen.frame.maxX - 2, y: screen.frame.minY + 1))
+        }
+        session.preferences.motion.speed = .automatic
+        await waitForWindow { NSApp.isActive && window.isKeyWindow }
+        guard window.isVisible && window.isKeyWindow && NSApp.isActive else {
+            throw Issue("Для проверки частых вызовов нужно активное тестовое окно")
+        }
+        var shows = 0, hides = 0
+        for delay in [70, 32, 12] {
+            for _ in 0..<12 {
+                let wasVisible = window.isVisible
+                delegate.toggleLauncher()
+                guard window.isVisible != wasVisible, window.alphaValue == 1 else {
+                    throw Issue("Пропущено переключение или окно стало прозрачным после \(shows + hides) вызовов")
+                }
+                if window.isVisible {
+                    shows += 1
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    CATransaction.flush()
+                } else { hides += 1 }
+                try await Task.sleep(for: .milliseconds(delay))
+            }
+        }
+        await waitForWindow { NSApp.isActive && window.isKeyWindow }
+        try check("36 вызовов подряд, по 18 показов и скрытий, одно активное окно",
+                  shows == 18 && hides == 18 && window.isVisible && window.isKeyWindow &&
+                  NSApp.windows.filter { $0 is LauncherWindow }.count == 1)
+        delegate.toggleLauncher()
+        try check("Скрытие прерывает незавершённое появление",
+                  !window.isVisible && window.contentView?.layer?.animation(forKey: "Apsio.appearance") == nil)
+        session.preferences.motion[.window] = false
+        delegate.toggleLauncher()
+        await waitForWindow { NSApp.isActive && window.isKeyWindow }
+        try check("При отключённом эффекте окно сразу видно и оно активно",
+                  window.isVisible && window.isKeyWindow && window.alphaValue == 1 &&
+                  window.contentView?.layer?.animation(forKey: "Apsio.appearance") == nil)
     }
 
     private static func checkFeatures(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
@@ -1608,6 +1728,11 @@ enum WindowTests {
             }
             if arguments.contains("--reopen-check") {
                 try await checkReopen(delegate)
+                key(kVK_ANSI_S, "s")
+                try check("После серии вызовов первый символ попадает в поиск", session.query == "s")
+                try await checkPendingLaunch(delegate)
+                AppDates.flush()
+                CatalogCache.flush()
                 try FileManager.default.removeItem(at: store.directory)
                 defaults.removePersistentDomain(forName: suite)
                 print("Reopen OK")
@@ -1951,8 +2076,7 @@ enum WindowTests {
             await settle()
             session.hide()
             delegate.show()
-            try? await Task.sleep(nanoseconds: 45_000_000)
-            print("Window fade, 45 ms: \(window.alphaValue), reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
+            try check("Окно доступно с первого кадра", window.isVisible && window.alphaValue == 1)
             await settle()
             try check("После появления окно полностью видно", window.isVisible && window.alphaValue == 1)
             session.hide()

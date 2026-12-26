@@ -2,13 +2,13 @@
 
 A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.3) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.5) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
 ## Getting started
 
-Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.7.3/Apsio-0.7.3-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.3/Apsio-0.7.3-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
+Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
 
 Both downloads contain the same app for Apple silicon and Intel. This build is ad hoc signed and hasn’t been notarized by Apple. macOS may block an app downloaded from the internet. You can [build it on your Mac](#build-from-source) with Apple’s Command Line Tools.
 
@@ -26,7 +26,9 @@ The screenshots use a sample layout with built-in Mac apps. Your grid starts wit
 
 ## Customize Home
 
-In Logi Options+, assign **Open Application → Apsio.app** to a key. Press once to show the launcher and again to hide it. If the window is minimized or behind another app, the first press brings it to the front. An open editor retains its draft. If your device only activates the app without sending a reopen event, bind the key to Apsio’s global shortcut in **Settings → General** instead.
+For a mouse button, enable a global shortcut in **Apsio → Settings → General**. Assign that same **Keyboard Shortcut** in Logi Options+. On a gesture button, change only the click action to keep all four directions. The shortcut works while Apsio is running. Enable launch at login if you want it available after restarting your Mac.
+
+One press brings up the launcher, another hides it and keeps your draft. If Apsio is minimized or behind another app, the first press brings it forward. To start Apsio from a cold launch, **Open Application → Applications → Apsio.app** also works. Point the action at the installed copy.
 
 Click anywhere on the back arrow or the folder title to go up one level. When you open an editor, you can start typing immediately. Press Esc to cancel.
 
@@ -114,6 +116,10 @@ A small dot by Settings marks a new version. Viewing Updates clears the dot for 
 
 Apsio keeps your layout ready while the window is hidden. After a minute, reopening the launcher starts a background check for newly installed and removed apps. You can keep typing or rearranging icons while it runs. Press ⌘R for an immediate refresh.
 
+When you launch an app or drop a document on its icon, Apsio hides as soon as it sends the request to macOS. You can reopen Apsio and start another search immediately. If the request fails, your original search comes back with an error. A late reply leaves a newer search or draft alone.
+
+After the first scan, Apsio can show your grid using a local catalog while checking for changes in the background. `~/Library/Caches/local.projectresume.launcher/catalog-v1.json` contains app paths, bundle IDs, names and format information. You can remove this file safely. If it is missing or invalid, Apsio scans the app folders again.
+
 The launcher reuses grid cells and trims image caches after 15 seconds out of view. If macOS signals memory pressure, Apsio can also release a hidden grid and restore it on the next launch. A folder editor with unfinished changes stays in memory.
 
 ### Local data
@@ -139,7 +145,7 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.7.3-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.7.5-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
 
@@ -154,7 +160,11 @@ Use `./test.sh --features` for keyboard layout matching, Recents, disk selection
 
 Run `./benchmark.sh` to measure search and layout operations on synthetic catalogs of 250 and 1,000 apps. Use `./benchmark.sh --window` in a desktop session to also measure a real window with built-in apps and motion turned off. It uses a temporary layout and reports the process footprint in MiB. The first display time includes catalog discovery and the initial layer commit, excluding process startup. The final pressure check calls Apsio’s own cleanup handler without inducing system memory pressure.
 
-Run `./test.sh --reopen` to check repeat macOS open requests from one or two copies. Run `./test.sh --editor-focus` to verify that the first keystroke reaches each editor without a click. Run `./test.sh --home-window` to check the folder title in both headers, menus, dragging into a group, search, wheel and trackpad input, scrolling with the keyboard and the launch frequency picker. Captures go to `.build/Home*.png`.
+Run `./benchmark.sh --open` for 24 warm opens each on a plain Home page, one with a group, and one with a group and widget. Times cover resetting the view, ordering the window behind other windows, layout and the layer commit. They exclude hardware input, foreground activation and display latency.
+
+Run `./test.sh --startup` for delayed launch replies, history writes, catalog validation and search index reuse. Run `./benchmark.sh --startup` to compare preparing the grid from a scan or a saved catalog and measure the first search keystroke after a date change. It also measures how long Apsio spends handling a simulated successful launch. These timings exclude the target app, window drawing and hardware input.
+
+Run `./test.sh --reopen` to check macOS open requests to one or two copies, rapid toggles and the first search keystroke. Run `./test.sh --editor-focus` to verify that the first keystroke reaches each editor without a click. Run `./test.sh --home-window` to check the folder title in both headers, menus, dragging into a group, search, wheel and trackpad input, scrolling with the keyboard and the launch frequency picker. Captures go to `.build/Home*.png`.
 
 Run `./test.sh --boards` for Home and board model tests and `./test.sh --board-window` for isolated clicks, keyboard navigation, drops and a cold restart. The latter saves window captures as `.build/Boards*.png`. Both checks work offline and intercept open requests. Add `--board-favicons` after `--board-window` to explicitly test icon downloads from Apple Developer and GitHub.
 

@@ -5,10 +5,11 @@ mkdir -p .build
 compiler=(xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0")
 run_core_tests() {
     cp -R Resources/*.lproj .build/
-    "${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests,LauncherFeatures}.swift -o .build/CoreTests
+    "${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests,LauncherFeatures,StartupTests}.swift -o .build/CoreTests
     .build/CoreTests "$@"
 }
 if [[ "${1:-}" == "--features" ]]; then run_core_tests --features; exit 0; fi
+if [[ "${1:-}" == "--startup" ]]; then run_core_tests --startup; exit 0; fi
 if [[ $# == 0 || "${1:-}" == "--boards" || "${1:-}" == "--window" ]]; then
     cp -R Resources/*.lproj .build/
     "${compiler[@]}" Sources/Core/*.swift Tests/BoardTests.swift -o .build/BoardTests

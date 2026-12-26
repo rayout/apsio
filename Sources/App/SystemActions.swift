@@ -120,14 +120,17 @@ extension SystemActions {
         if let desired { session.loginEnabled = desired }
         #else
         let service = SMAppService.mainApp
-        session.loginMessage = nil
+        var message: Phrase?
         if let desired {
             do {
                 if desired { try service.register() } else { try service.unregister() }
-            } catch { session.loginMessage = .loginFailed }
+            } catch { message = .loginFailed }
         }
-        session.loginEnabled = service.status == .enabled || service.status == .requiresApproval
-        if service.status == .requiresApproval { session.loginMessage = .loginPending }
+        let status = service.status
+        let enabled = status == .enabled || status == .requiresApproval
+        if status == .requiresApproval { message = .loginPending }
+        if session.loginEnabled != enabled { session.loginEnabled = enabled }
+        if session.loginMessage != message { session.loginMessage = message }
         #endif
     }
 

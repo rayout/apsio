@@ -127,7 +127,7 @@ struct MotionOptions: Codable, Equatable {
         guard !reduceMotion, self[effect] else { return 0 }
         let base: TimeInterval
         switch effect {
-        case .window: base = 0.16
+        case .window: base = 0.09
         case .pages: base = 0.20
         case .folders: base = 0.18
         case .panels: base = 0.16

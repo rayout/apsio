@@ -299,6 +299,10 @@ struct BoardTests {
         s.showPage(0)
         s.reset()
         try check("Запуск на выбранной доске", s.onBoard && s.currentBoard?.id == page.id)
+        let startPresentation = s.presentation
+        s.reset()
+        try check("Повторный показ стартовой доски сохраняет её и не начинает новый переход",
+                  s.onBoard && s.currentBoard?.id == page.id && s.presentation == startPresentation)
         s.nudgeBoard(-1)
         try check("Перестановка сохраняет выбор", s.currentBoard?.id == page.id && s.boardNumber == 0)
         s.showPage(1)
