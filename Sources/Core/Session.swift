@@ -239,6 +239,12 @@ final class Session: ObservableObject {
     @Published var showingSettings = false
     @Published var pane: Phrase = .general
     @Published var shortcutEnabled = false
+    @Published var trackpadStatus: TrackpadStatus = .off
+    @Published var appsGestureStatus: AppsGesture.Status = .manual
+    var checkAppsGesture: () -> Void = {}
+    @Published var trackpadFeedback: Phrase?
+    var retryTrackpad: () -> Void = {}
+    var settingsDetail: Bool { pane == .dockApps || pane == .trackpad }
     @Published var preferences: Preferences {
         didSet {
             guard preferences != oldValue else { return }
@@ -331,7 +337,7 @@ final class Session: ObservableObject {
     func toggleSettings() {
         guard editing == nil, boardDraft == nil else { return }
         showingSettings.toggle()
-        if pane == .dockApps { pane = .general }
+        if settingsDetail { pane = .general }
         recording = false
         keyIssue = nil
         if showingSettings && !shortcutEnabled {

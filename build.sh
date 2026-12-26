@@ -13,11 +13,13 @@ if [[ ! -s "$icon" || Tools/Icon.swift -nt "$icon" || Sources/App/Orbit.swift -n
 fi
 app="Apsio.app"
 sources=(Sources/Core/*.swift Sources/App/*.swift)
+reader_sources=(Sources/Core/TrackpadSignal.swift Sources/Trackpad/*.swift)
 id="local.projectresume.launcher"
 if [[ "${1:-}" == "--window-tests" ]]; then
     app=".build/WindowTests.app"
     id="$id.windowtests"
     sources+=(-D WINDOW_TESTS Tests/WindowTests.swift)
+    reader_sources+=(-D TRACKPAD_FIXTURE Tests/TrackpadFrames.swift)
 elif [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     mkdir -p .build/distribution
     stage="$(mktemp -d .build/distribution/package.XXXXXX)"
@@ -32,18 +34,25 @@ if [[ -e "$app" && "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info
 fi
 if [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     for arch in arm64 x86_64; do
+        "${swift[@]}" -target "$arch-$platform" -O -whole-module-optimization "${reader_sources[@]}" -o "$stage/reader-$arch"
         "${swift[@]}" -target "$arch-$platform" -O -whole-module-optimization "${sources[@]}" -o "$stage/$arch"
     done
     binary="$stage/launcher"
     xcrun lipo -create "$stage/arm64" "$stage/x86_64" -output "$binary"
     xcrun lipo "$binary" -verify_arch arm64
     xcrun lipo "$binary" -verify_arch x86_64
+    reader="$stage/reader"
+    xcrun lipo -create "$stage/reader-arm64" "$stage/reader-x86_64" -output "$reader"
+    xcrun lipo "$reader" -verify_arch arm64
+    xcrun lipo "$reader" -verify_arch x86_64
 else
     binary=".build/$id"
+    reader=".build/$id.trackpad"
+    "${compiler[@]}" -O -whole-module-optimization "${reader_sources[@]}" -o "$reader"
     "${compiler[@]}" -O -whole-module-optimization "${sources[@]}" -o "$binary"
 fi
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources"
+mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Helpers"
 cp Resources/Info.plist "$contents/Info.plist"
 if [[ "$app" == ".build/WindowTests.app" ]]; then
     plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
@@ -55,9 +64,11 @@ done
 cp "$icon" "$contents/Resources/ProjectResume.icns"
 cp LICENSE "$contents/Resources/LICENSE"
 mv -f "$binary" "$contents/MacOS/Apsio"
+mv -f "$reader" "$contents/Helpers/ApsioTrackpad"
 plutil -lint "$contents/Info.plist"
+codesign --force --sign - --timestamp=none --identifier "$id.trackpad" "$contents/Helpers/ApsioTrackpad"
 codesign --force --sign - --timestamp=none "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 echo "$PWD/$app"
 if [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     version="$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")"

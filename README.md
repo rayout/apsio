@@ -1,8 +1,8 @@
 # Apsio
 
-A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.
+A native macOS app launcher with a customizable grid, nested folders, keyboard shortcuts and an optional four-finger trackpad gesture.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.6) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.0) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
@@ -11,12 +11,12 @@ A native macOS app launcher with a customizable grid, nested folders, and keyboa
 Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
 1. If Apsio is running, bring its window to the front and press **⌘Q**.
-2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.7.6/Apsio-0.7.6-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.6/Apsio-0.7.6-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.0/Apsio-0.8.0-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.0/Apsio-0.8.0-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
 3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
 
 ### If macOS can’t verify Apsio
 
-This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.7.6). **If macOS reports damage or malware, stop and leave the app closed.**
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.0). **If macOS reports damage or malware, stop and leave the app closed.**
 
 1. Try to open Apsio from **Applications**, then dismiss the verification alert.
 2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
@@ -110,6 +110,16 @@ This only changes the Dock icon. ⌘Space, trackpad gestures and ⌘1 inside Spo
 
 The menu bar icon is optional. If you hide both icons and turn off the shortcut, reopen Apsio from Applications. The same window comes back. Closing the window keeps the app running.
 
+## Trackpad gestures (beta)
+
+Go to **Settings → General → Trackpad gestures → Configure** and enable **Pinch to open Apsio**. On macOS 27.x starting with 27.2, Apsio temporarily turns off the system **Apps** pinch once the trackpad is ready. Turning off the feature, quitting Apsio or losing the trackpad restores the previous setting. If Apps was already off, it stays off. If you turn it back on yourself, Apsio respects your choice. After an unexpected exit, reopen Apsio to recover the setting.
+
+If the panel asks for manual setup, go to **Trackpad Settings → More Gestures** and disable the **Apps** or **Launchpad** pinch to avoid opening both launchers. Some macOS versions link it to **Show Desktop**. Any changes you make manually are yours to undo.
+
+Bring your thumb and three fingers together. Try it in this panel to see confirmation without leaving Settings. Close the panel and pinch to open the grid. Pinch again to hide it. Choose **Spread** for the opposite closing motion while Apsio is focused. With that option, macOS may also show the desktop if its spread gesture is enabled. Two-finger zoom and ⌘Space remain available.
+
+The feature starts off. A small bundled helper runs only while enabled and Apsio is running. It recognizes four-contact movement locally and sends only direction, progress, end and connection status to the launcher. It never writes touch data to disk or transmits it over the network. The helper uses Apple's private MultitouchSupport framework, so support can vary with hardware and macOS updates. If you connect a trackpad later, try **Try again** or toggle the option off and on. Your other shortcuts still work.
+
 ## Appearance and privacy
 
 Choose light, dark, or system appearance. Adjust the accent, icon size, and spacing by changing the number of rows and columns. The interface supports English, German, Russian, and Spanish.
@@ -140,7 +150,7 @@ The launcher reuses grid cells and trims image caches after 15 seconds out of vi
 
 Apsio accepts PNG, JPEG, HEIC, TIFF, WebP and GIF images up to 32 MB and 100 megapixels. It uses the first frame and keeps a thumbnail up to 192 pixels across. The source can be moved or deleted. Exported layouts include these thumbnails, so check the images before sharing a backup. The original filenames, paths and photo metadata stay out of the export.
 
-Your layout lives in `~/Library/Application Support/Apsio/layout.json`. A separate `app-dates.json` keeps the bundle ID, date added when available, last successful launch through Apsio and the local path of that copy. This lets Recents distinguish copies of the same app. Opting into launch frequency adds individual launch times to this cache. Entries older than 30 days are removed when the cache is updated. Suggestions also use the last-used date macOS reports. Apsio checks whether a candidate is running without monitoring windows. Dates stay on this Mac and are excluded from layout exports. Preferences are stored separately in UserDefaults. The app leaves the original bundles in place and keeps Spotlight and system gestures unchanged. It has no accounts, analytics, or cloud sync.
+Your layout lives in `~/Library/Application Support/Apsio/layout.json`. A separate `app-dates.json` keeps the bundle ID, date added when available, last successful launch through Apsio and the local path of that copy. This lets Recents distinguish copies of the same app. Opting into launch frequency adds individual launch times to this cache. Entries older than 30 days are removed when the cache is updated. Suggestions also use the last-used date macOS reports. Apsio checks whether a candidate is running without monitoring windows. Dates stay on this Mac and are excluded from layout exports. Preferences are stored separately in UserDefaults. Apsio leaves the original bundles in place. Spotlight search, ⌘Space and Show Desktop remain available. Only the optional trackpad feature can temporarily disable the system Apps pinch. It has no accounts, analytics, or cloud sync.
 
 Home additions use `home.json` and optional boards use `boards.json` next to the grid file. Notes, URLs and website icons stay out of layout exports. Back up these files separately. Anyone with access to them can read the notes and addresses. You can attach a local image to a site. Other site icons start as letters. **Get Site Icon** explicitly requests `/favicon.ico` from the HTTPS origin only, without the page path, query, cookies or redirects. The site sees your IP address. Saved icons work offline.
 
@@ -159,9 +169,11 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.7.6-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.8.0-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
+
+Run `./test.sh --trackpad` for synthetic four-finger gestures. Run `./test.sh --trackpad-window` for the settings, live feedback and show/hide behavior in an isolated window. Its helper consumes generated frames and does not open a real trackpad.
 
 ```sh
 ./test.sh

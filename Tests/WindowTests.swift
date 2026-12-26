@@ -87,10 +87,15 @@ enum WindowTests {
         })
     }
 
+    // Both the fake Spotlight preference and the ownership record use the test suite.
+    // No distributed notifications or system settings are touched in this build.
+    static var appsGestureChanges = 0
+    static let appsGesture = AppsGesture(defaults: defaults, domain: suite) { appsGestureChanges += 1 }
     static var requests: [URL] = []
     static var quickBars: [Phrase: CGRect] = [:]
     static var quickButtons: [String: CGRect] = [:]
     static var pinFrame: CGRect?
+    static var padRow = CGRect.zero, padSwitch = CGRect.zero, padMode = CGRect.zero
     static var opened = false
     static var deliveredFiles: [URL] = []
     private static var deferOpen = false
@@ -1725,6 +1730,149 @@ enum WindowTests {
                   session.showingSettings && session.pane == .general && session.grid == original)
     }
 
+    private static func checkTrackpad(_ app: AppDelegate, escape: () -> Void) async throws {
+        let session = app.session!, window = app.window!, reader = app.trackpad
+        let pinch: [UInt8] = [100, 91, 83, 72, 66, 52]
+        let spread = Array(pinch.reversed()) + [UInt8(0)]
+        let original = session.grid
+        try check("Жесты по умолчанию выключены", !session.preferences.trackpadEnabled &&
+                  !session.preferences.spreadToHide && reader.childPID == nil && session.trackpadStatus == .off)
+        try check("Символ жеста доступен", NSImage(systemSymbolName: "hand.pinch", accessibilityDescription: nil) != nil)
+        session.preferences.desktop.accent = .lime
+        session.preferences.motion.speed = .off
+        try await click(832, 35, in: window)
+        try check("Строка жестов доступна в основных настройках", session.pane == .general && !padRow.isEmpty)
+        try snapshot(window, "TrackpadGeneral")
+        try await click(padRow.midX, padRow.midY, in: window)
+        try check("Открывается отдельная панель", session.pane == .trackpad && !padSwitch.isEmpty)
+        try check("До согласия системный жест не меняется", session.appsGestureStatus == .automatic &&
+                  defaults.object(forKey: AppsGesture.key) == nil && appsGestureChanges == 0)
+        try snapshot(window, "TrackpadOff")
+        try await click(padSwitch.midX, padSwitch.midY, in: window)
+        await waitForWindow { session.trackpadStatus == .ready }
+        try check("Переключатель запускает тестовый модуль и сохраняет настройку",
+                  Preferences(from: defaults).trackpadEnabled && session.trackpadStatus == .ready && reader.childPID != nil)
+        try check("После подключения временно отключены только Приложения",
+                  session.appsGestureStatus == .reserved && appsGestureChanges == 1 &&
+                  defaults.object(forKey: AppsGesture.key) as? Bool == false)
+        let first = reader.childPID
+        try snapshot(window, "TrackpadReady")
+        try reader.simulate(pinch + [0])
+        await waitForWindow { session.trackpadFeedback == .pinchDetected }
+        try check("Проверка сведения оставляет панель открытой", session.trackpadFeedback == .pinchDetected &&
+                  window.isVisible && session.showingSettings)
+        try snapshot(window, "TrackpadDetected")
+        try await click(padMode.maxX - 60, padMode.midY, in: window)
+        try check("Режим разведения сохраняется", Preferences(from: defaults).spreadToHide)
+        try reader.simulate(spread)
+        await waitForWindow { session.trackpadFeedback == .spreadDetected }
+        try check("Панель показывает разведение", session.trackpadFeedback == .spreadDetected && window.isVisible)
+        for (language, theme) in [(Language.ru, Appearance.dark), (.en, .light), (.de, .dark), (.es, .light)] {
+            session.preferences.language = language
+            session.preferences.theme = theme
+            await settle()
+            try snapshot(window, "Trackpad-" + language.rawValue)
+            try check("Смена языка и темы не перезапускает модуль " + language.rawValue,
+                      reader.childPID == first && session.grid == original && session.preferences.spreadToHide)
+        }
+        session.preferences.language = .ru
+        session.preferences.theme = .dark
+        escape()
+        try check("Esc возвращает в Основные", session.showingSettings && session.pane == .general)
+        escape()
+        await settle()
+        try reader.simulate(pinch + [0])
+        await settle()
+        try check("В режиме разведения сведение не закрывает окно", window.isVisible && window.isKeyWindow)
+        try reader.simulate(spread)
+        await waitForWindow { !window.isVisible }
+        try check("Разведение скрывает активное окно", !window.isVisible)
+        try reader.simulate(spread + [100, 89, 84, 0])
+        await settle()
+        try check("Разведение в фоне и короткое движение не открывают окно", !window.isVisible)
+        try reader.simulate(pinch + [0])
+        await waitForWindow { window.isKeyWindow && NSApp.isActive }
+        try check("Сведение возвращает одно рабочее окно", window.isKeyWindow && window.isVisible &&
+                  window.contentView?.layer?.animation(forKey: "Apsio.appearance") == nil)
+        session.preferences.spreadToHide = false
+        try reader.simulate(spread)
+        await settle()
+        try check("По умолчанию разведение не задействовано", window.isVisible && window.isKeyWindow)
+        try reader.simulate(pinch + Array(pinch.reversed()) + pinch)
+        await waitForWindow { !window.isVisible }
+        await settle()
+        try check("До отрыва пальцев нет повторного переключения", !window.isVisible)
+        session.preferences.motion.speed = .smooth
+        try reader.simulate([0] + pinch + [0])
+        await waitForWindow { window.isKeyWindow && NSApp.isActive }
+        try check("Отрыв пальцев разрешает новый вызов", window.isKeyWindow && window.isVisible)
+        await waitForWindow { window.contentView?.layer?.animation(forKey: "Apsio.appearance") == nil }
+        try check("Анимация не оставляет искажения или полупрозрачную сетку",
+                  window.contentView?.layer?.animation(forKey: "Apsio.appearance") == nil && window.alphaValue == 1)
+        session.createFolder()
+        session.draft = "Черновик"
+        try reader.simulate(pinch + [0])
+        await settle()
+        try check("Жест не прерывает редактор", window.isVisible && session.editing != nil && session.draft == "Черновик")
+        session.cancel()
+        session.toggleSettings()
+        session.pane = .trackpad
+        try reader.simulate([254])
+        await waitForWindow { session.trackpadStatus == .noTrackpad }
+        await settle()
+        try snapshot(window, "TrackpadMissing")
+        try check("Нет устройства, доступна повторная попытка", session.trackpadStatus == .noTrackpad && reader.childPID == nil)
+        try check("Потеря устройства возвращает системный жест",
+                  defaults.object(forKey: AppsGesture.key) == nil && appsGestureChanges == 2)
+        session.retryTrackpad()
+        await waitForWindow { session.trackpadStatus == .ready }
+        try check("Повторное подключение", reader.childPID != nil && reader.childPID != first)
+        try reader.simulate([255])
+        await waitForWindow { session.trackpadStatus == .unavailable }
+        try check("Сбой модуля не закрывает Apsio", session.trackpadStatus == .unavailable && window.isVisible)
+        try check("После отказа модуля системное действие снова доступно",
+                  defaults.object(forKey: AppsGesture.key) == nil && appsGestureChanges == 4)
+        session.retryTrackpad()
+        await waitForWindow { session.trackpadStatus == .ready }
+        await settle()
+        try await click(padSwitch.midX, padSwitch.midY, in: window)
+        try check("Отключение завершает чтение", reader.childPID == nil && session.trackpadStatus == .off &&
+                  !Preferences(from: defaults).trackpadEnabled)
+        try check("Выключение через панель вернуло исходное состояние",
+                  defaults.object(forKey: AppsGesture.key) == nil && appsGestureChanges == 6)
+        session.preferences.trackpadEnabled = true
+        await waitForWindow { session.trackpadStatus == .ready }
+        defaults.set(true, forKey: AppsGesture.key)
+        defaults.synchronize()
+        session.checkAppsGesture()
+        try check("Ручное изменение получает приоритет", session.appsGestureStatus == .override)
+        await settle()
+        try snapshot(window, "TrackpadManual")
+        session.preferences.trackpadEnabled = false
+        try check("Выбор в macOS сохранён при выключении",
+                  defaults.bool(forKey: AppsGesture.key) && appsGestureChanges == 7)
+        defaults.set(false, forKey: AppsGesture.key)
+        defaults.synchronize()
+        session.preferences.trackpadEnabled = true
+        await waitForWindow { session.trackpadStatus == .ready }
+        try check("Выключенный заранее жест остался нетронутым",
+                  session.appsGestureStatus == .alreadyOff && appsGestureChanges == 7)
+        await settle()
+        try snapshot(window, "TrackpadAlreadyOff")
+        session.resetPreferences()
+        try check("Сброс отключает жесты и сохраняет сетку", !session.preferences.trackpadEnabled &&
+                  reader.childPID == nil && session.grid == original && requests.isEmpty &&
+                  defaults.object(forKey: AppsGesture.key) as? Bool == false && appsGestureChanges == 7)
+        defaults.set(true, forKey: AppsGesture.key)
+        defaults.synchronize()
+        session.preferences.trackpadEnabled = true
+        await waitForWindow { session.trackpadStatus == .ready }
+        reader.setEnabled(false)
+        try check("Остановка при выходе возвращает Приложения, сохраняя настройку Apsio",
+                  defaults.bool(forKey: AppsGesture.key) && Preferences(from: defaults).trackpadEnabled &&
+                  !appsGesture.pendingRestore && appsGestureChanges == 9)
+    }
+
     static func run(_ delegate: AppDelegate) async {
         if arguments.contains("--manual-settings") { return }
         let session = delegate.session!
@@ -1760,6 +1908,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--trackpad-window") {
+                try await checkTrackpad(delegate, escape: { key(kVK_Escape, "\u{1B}") })
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Trackpad window OK")
+                exit(0)
+            }
             if arguments.contains("--updates-window") {
                 try await checkUpdates(delegate)
                 try FileManager.default.removeItem(at: store.directory)
@@ -2284,7 +2439,11 @@ enum WindowTests {
             session.drop(graph, on: .center(charts))
             try check("Программа во вложенной папке", session.children(charts) == [graph])
             session.go(Layout.home)
-            await settle()
+            // A folder transition deliberately unpublishes drop targets until its
+            // animation finishes. Wait for both real hit areas, not a fixed frame time.
+            await waitForWindow {
+                window.pointer.frames[.center(capture)] != nil && window.pointer.frames[.center(analysis)] != nil
+            }
             try drag(capture, .center(analysis), fraction: 0.15)
             try check("Перестановка между соседями", session.items.firstIndex(of: capture)! + 1 == session.items.firstIndex(of: analysis)!)
             await settle()

@@ -67,7 +67,7 @@ final class LauncherWindow: NSWindow {
         if session.showingSettings {
             if event.type == .keyDown && Int(event.keyCode) == kVK_Escape {
                 if !event.isARepeat {
-                    if session.pane == .dockApps { session.pane = .general }
+                    if session.settingsDetail { session.pane = .general }
                     else { session.toggleSettings() }
                 }
                 return
@@ -166,14 +166,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var statusItem: NSStatusItem?
     var hasMenuIcon: Bool { statusItem != nil }
     private let shortcut = Shortcut()
+    let trackpad = TrackpadMonitor()
+    private var gestureCommitted = false
+    private var revealingWithPinch = false
     private var pendingReopen: ContinuousClock.Instant?
     private var requestedFocus = false
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
+    private let appsGesture = WindowTests.appsGesture
     private(set) lazy var updates = WindowTests.makeUpdateChecker()
     #else
     private let defaults = UserDefaults.standard
+    private lazy var appsGesture = AppsGesture.system(defaults: defaults)
     private(set) lazy var updates = UpdateChecker(defaults: defaults)
     #endif
 
@@ -278,6 +283,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if previous.automaticUpdateChecks != next.automaticUpdateChecks {
                 self.updates.setAutomatic(next.automaticUpdateChecks)
             }
+            if previous.trackpadEnabled != next.trackpadEnabled {
+                if next.trackpadEnabled { self.appsGesture.userEnabled() }
+                self.trackpad.setEnabled(next.trackpadEnabled)
+            }
             if previous.theme != next.theme { self.setAppearance(next.theme) }
             if previous.language != next.language || previous.desktop.hotkey != next.desktop.hotkey ||
                previous.showBoards != next.showBoards { self.setupMenus() }
@@ -300,6 +309,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         session.openWebsite = { NSWorkspace.shared.open($0) }
         #endif
         content = LauncherContent(window: window, session: session, pointer: window.pointer, updates: updates)
+        if appsGesture.pendingRestore { session.appsGestureStatus = appsGesture.release() }
+        session.checkAppsGesture = { [weak self] in self?.refreshAppsGesture() }
+        trackpad.statusChanged = { [weak self] status in
+            guard let self else { return }
+            self.session.trackpadStatus = status
+            self.session.trackpadFeedback = nil
+            self.session.appsGestureStatus = status == .ready ? self.appsGesture.acquire() : self.appsGesture.release()
+        }
+        #if !WINDOW_TESTS
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(trackpadSettingsChanged), name: AppsGesture.change, object: nil
+        )
+        #endif
+        trackpad.received = { [weak self] signal in self?.handleTrackpad(signal) }
+        session.retryTrackpad = { [weak self] in self?.trackpad.restart() }
         content.prepare()
         window.setContentSize(NSSize(width: Theme.width, height: Theme.height))
         window.center()
@@ -318,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         #endif
         show()
+        trackpad.setEnabled(preferences.trackpadEnabled)
         updates.setAutomatic(preferences.automaticUpdateChecks)
         if preferences.fullscreen {
             DispatchQueue.main.async { [weak session] in session?.requestFullscreen(true) }
@@ -367,12 +392,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         return false
     }
 
+    private var launcherFocused: Bool {
+        window.isVisible && window.isKeyWindow && !window.isMiniaturized &&
+            NSApp.isActive && !NSApp.isHidden && window.isOnActiveSpace
+    }
+
+    @objc private func trackpadSettingsChanged(_ notification: Notification) {
+        // Defer our own notification until the current reserve/restore transaction ends.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.session.trackpadStatus == .ready ||
+                    (self.session.showingSettings && self.session.pane == .trackpad) else { return }
+            self.refreshAppsGesture()
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if session?.showingSettings == true && session.pane == .trackpad { refreshAppsGesture() }
+    }
+
+    private func refreshAppsGesture() {
+        let status = appsGesture.inspect(whileActive: session.trackpadStatus == .ready)
+        if status != session.appsGestureStatus { session.appsGestureStatus = status }
+    }
+
+    private func handleTrackpad(_ signal: TrackpadSignal) {
+        if signal == .ended {
+            gestureCommitted = false
+            revealingWithPinch = false
+            return
+        }
+        guard case let .movement(direction, step) = signal, session.preferences.trackpadEnabled,
+              session.trackpadStatus == .ready else { return }
+        let threshold = TrackpadSignal.threshold
+        if step >= threshold && !gestureCommitted {
+            gestureCommitted = true
+            guard NSApp.modalWindow == nil, window.attachedSheet == nil, !window.pointer.tracking,
+                  !session.recording, !session.busy else { return }
+            if session.showingSettings && session.pane == .trackpad {
+                // A user may try the gesture immediately after switching to System Settings.
+                // The first pinch should both restore the panel and confirm recognition.
+                guard launcherFocused || direction == .pinch else { return }
+                if !launcherFocused { presentWindow() }
+                session.trackpadFeedback = direction == .pinch ? .pinchDetected : .spreadDetected
+                return
+            }
+            if launcherFocused {
+                guard !session.modal, (direction == .spread) == session.preferences.spreadToHide else { return }
+                session.hide()
+            } else if direction == .pinch {
+                // Bring back an existing editor without interpreting the rest
+                // of this same pinch as a request to dismiss the new key window.
+                revealingWithPinch = !window.isVisible && !session.modal
+                show()
+            }
+        }
+        guard window.isVisible, !session.modal else { return }
+        if revealingWithPinch {
+            content.followPinch(CGFloat(step - threshold) / CGFloat(TrackpadSignal.steps - threshold))
+        } else if !gestureCommitted && launcherFocused && !session.busy && !window.pointer.tracking &&
+                    (direction == .spread) == session.preferences.spreadToHide {
+            content.followPinch(1 - CGFloat(step) / CGFloat(threshold) * 0.6)
+        }
+    }
+
     // Launch Services sends reopen events for shortcuts configured to open the .app.
     // Order out the window to keep the process, active editor and draft intact.
     func toggleLauncher() {
         guard NSApp.modalWindow == nil, window.attachedSheet == nil else { return }
-        if window.isVisible && window.isKeyWindow && !window.isMiniaturized &&
-           NSApp.isActive && !NSApp.isHidden && window.isOnActiveSpace {
+        if launcherFocused {
             window.pointer.cancel(session)
             session.hide()
         } else {
@@ -393,6 +480,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         WindowTests.cleanUpManualRun()
         #endif
         shortcut.disable()
+        DistributedNotificationCenter.default().removeObserver(self, name: AppsGesture.change, object: nil)
+        trackpad.setEnabled(false)
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
     }
 

@@ -3,6 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p .build
 compiler=(xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx14.0")
+if [[ $# == 0 || "${1:-}" == "--trackpad" || "${1:-}" == "--window" ]]; then
+    "${compiler[@]}" Sources/Core/{AppsGesture,TrackpadSignal}.swift Sources/Trackpad/{PinchRecognizer,TrackpadSurface}.swift \
+        Tests/{AppsGestureTests,TrackpadFrames,TrackpadTests}.swift -o .build/TrackpadTests
+    .build/TrackpadTests
+    if [[ "${1:-}" == "--trackpad" ]]; then exit 0; fi
+fi
 run_core_tests() {
     cp -R Resources/*.lproj .build/
     "${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests,LauncherFeatures,StartupTests}.swift -o .build/CoreTests
@@ -34,8 +40,9 @@ if [[ "${1:-}" == "--board-window" ]]; then
     exit 0
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window)
         case "$1" in
+            --trackpad-window) flag=trackpad-window; name=trackpad-window; marker="Trackpad window" ;;
             --updates-window) flag=updates-window; name=updates-window; marker="Updates window" ;;
             --features-window) flag=features-window; name=features-window; marker="Features window" ;;
             --editor-focus) flag=editor-focus; name=editor-focus; marker=Focus ;;

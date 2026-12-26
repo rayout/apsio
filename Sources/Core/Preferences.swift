@@ -153,6 +153,8 @@ struct Preferences: Equatable {
     var showBoards = false
     var hideHomeExtras = false
     var automaticUpdateChecks = false
+    var trackpadEnabled = false
+    var spreadToHide = false
     static let popularityPeriods = [7, 14, 30]
     var popularityDays = 0
     var rankByLaunches: Bool { Self.popularityPeriods.contains(popularityDays) }
@@ -184,6 +186,8 @@ struct Preferences: Equatable {
         showBoards = defaults.bool(forKey: "showBoards")
         hideHomeExtras = defaults.bool(forKey: "hideHomeExtras")
         automaticUpdateChecks = defaults.bool(forKey: "automaticUpdateChecks")
+        trackpadEnabled = defaults.bool(forKey: "trackpadEnabled")
+        spreadToHide = defaults.bool(forKey: "spreadToHide")
         let popularity = defaults.integer(forKey: "popularityDays")
         if Self.popularityPeriods.contains(popularity) { popularityDays = popularity }
         let rare = defaults.integer(forKey: "rareDays")
@@ -207,6 +211,8 @@ struct Preferences: Equatable {
         defaults.set(showBoards, forKey: "showBoards")
         defaults.set(hideHomeExtras, forKey: "hideHomeExtras")
         defaults.set(automaticUpdateChecks, forKey: "automaticUpdateChecks")
+        defaults.set(trackpadEnabled, forKey: "trackpadEnabled")
+        defaults.set(spreadToHide, forKey: "spreadToHide")
         defaults.set(popularityDays, forKey: "popularityDays")
         defaults.set(rareDays, forKey: "rareDays")
         defaults.set(recentDays, forKey: "recentDays")
@@ -256,6 +262,10 @@ enum Phrase: String, CaseIterable {
     case updates, automaticChecks, updateHint, checkNow, checking, updateAvailable
     case upToDate, checkFailed, checkLimited, lastChecked, openRelease, checkPrompt, whatsNew, noReleaseNotes
     case shortcutBusy, shortcutSystem, shortcutReserved, manualShortcut, modifierHint, lime
+    case trackpad, pinchToOpen, trackpadHow, trackpadPrivacy, trackpadSystem, trackpadLink
+    case trackpadClose, pinchAgain, spreadFingers, spreadConflict, trackpadReady, trackpadStarting
+    case trackpadMissing, trackpadFailure, trackpadRetry, pinchDetected, spreadDetected
+    case appsPinchAutomatic, appsPinchReserved, appsPinchOff, appsPinchManual, appsPinchRestoreFailed
 
     case boards, boardsToggle, boardsHint, boardToday, boardQuick, boardAdd
     case boardNew, boardRename, boardName, boardStart, boardNewGroup, boardGroup

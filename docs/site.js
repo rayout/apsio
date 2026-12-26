@@ -5,6 +5,16 @@ const zoom = document.querySelector('#zoom');
 const viewer = document.querySelector('#viewer');
 const full = document.querySelector('#full');
 
+const pinch = document.querySelector('.pinch');
+if (pinch && 'IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    pinch.classList.add('play');
+    observer.disconnect();
+  }, { threshold: .8 });
+  observer.observe(pinch);
+}
+
 function plainClick(event) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }

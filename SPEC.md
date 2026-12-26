@@ -1,4 +1,4 @@
-# Apsio 0.7.6
+# Apsio 0.8.0
 
 Apsio is for people who remember where they put an app. Its main view is a grid of Mac applications. Opening an app takes a click or Return. The window hides on success. A missing app leaves the grid open with a message and a way to refresh.
 
@@ -21,7 +21,7 @@ Apsio is for people who remember where they put an app. Its main view is a grid 
 - Update checking is opt-in. The app checks at most once per 24 hours while running, or on demand. An unread stable release adds a dot to Settings until the user views Updates. Hovering over the marked gear shows a summary. Clicking it goes directly to Updates. Keyboard and menu commands keep their normal behavior. Only a separate click on the release link opens GitHub. No installer downloads, notifications or modal prompts.
 - The menu bar icon is on by default. The other modes show both the Dock and menu bar icons or hide both. A macOS reopen request shows the existing window when it is hidden, minimized or behind another app. Reopening the focused launcher orders out its window and preserves any editor draft. A global shortcut and a left click on the menu bar icon use the same toggle. Explicit Show and Settings commands always reveal the window. A second copy forwards a reopen request to an already launched instance before reading the layout.
 - Both headers accept a click anywhere on the back arrow, the gap or the current folder name. A nested folder retains a separate shortcut to Home. On opening a text editor, the first input takes focus after the menu closes. Website editors focus the address.
-- Shortcut registration and launch at login are opt-in. The app does not change system gestures or Spotlight, install apps, monitor windows, or sync data.
+- Shortcut registration, launch at login and trackpad gestures are opt-in. The launcher leaves Spotlight search and ⌘Space intact. It does not install apps, monitor windows, or sync data.
 
 The optional Apps replacement affects the pinned Dock tile only. It leaves the Spotlight application browser, its ⌘1 filter, system gestures and ⌘Space intact. The user previews and confirms either direction in General. A pin stays after quitting regardless of activation policy. Closing the preview, quitting, and resetting preferences never edit the Dock.
 
@@ -61,6 +61,7 @@ A board puts a few useful links and apps next to a clock, a week strip, a note o
 | Responsibility | Implementation |
 | --- | --- |
 | App lifecycle | SwiftUI and AppKit in `Sources/App`. Application owns the window, menus, and keyboard routing. SystemActions uses NSWorkspace and SMAppService. |
+| Trackpad beta | The opt-in `TrackpadMonitor` owns a signed helper in `Contents/Helpers`. Only the helper dynamically loads Apple's private MultitouchSupport framework. It recognizes four moving contacts per surface, fits a scale change and rejects rotation, swipes and contact substitutions. The one-byte pipe protocol contains connection state, direction, progress and gesture completion. No touch data is persisted. An absent device, startup timeout or terminated helper leaves keyboard and menu activation available. |
 | Dock | DockLauncher reads the current user's persistent-apps key on demand, matches the system Apps tile by path and bundle ID and retains only that tile for undo. A confirmed change checks the latest array, writes one replacement, verifies it and asks the current session’s Dock to restart. Restore requires the same tile ID and Apsio target. Managed, ambiguous and transient cases stop without changing the Dock. |
 | Shortcut conflicts | Check system assignments with CopySymbolicHotKeys and attempt exclusive Carbon registration. Keep the current binding until the new one succeeds. Local commands in other apps may be invisible to these APIs. |
 | Discovery | `Sources/Core/Catalog.swift` scans /Applications, ~/Applications, /System/Applications, and /System/Library/CoreServices/Applications up to five levels deep. It skips nested bundle contents and background services. |
@@ -83,6 +84,12 @@ A board puts a few useful links and apps next to a clock, a week strip, a note o
 - The grid reuses cells across pages. A separate keyboard cursor updates selection and hints. After 15 seconds hidden, image caches are cleared. On a memory warning, a hidden, non-modal window without an active drag can release its view hierarchy. The same window, session and shortcut survive.
 
 ## Test plan
+
+For the optional trackpad beta, run `./test.sh --trackpad` for hand geometry, raw frame decoding and isolated system preference tests and `./test.sh --trackpad-window` for end-to-end synthetic input through the test helper. Verify the default is off, a second pinch hides the focused launcher, optional spread only hides it while focused, settings give feedback, editors keep their drafts, and disabling or resetting tears down the reader. Window animations follow the Motion settings.
+
+On macOS 27.x from 27.2, the optional trackpad reader may reserve only the separate Apps pinch via `trackpadAppBrowseEnabled` in `com.apple.spotlight`. Save an enabled or absent key in Apsio preferences before writing false, read the change back and notify the system. Leave an existing false value alone. Release on disable, failure, disconnection, sleep or quit and recover an unfinished change on the next launch. Respect an intervening manual change. Managed, host-specific, unsupported and unreadable settings require manual setup. Never change the shared driver setting, the Show Desktop gesture or unrelated Spotlight preferences.
+
+On hardware, record the initial Apps and Show Desktop switches in More Gestures. Confirm the system browser stays closed during an Apsio pinch and Show Desktop retains its setting. Check both hands, a built-in and an external trackpad, rapid repeated gestures, sleep and wake, two-finger zoom and four-finger Mission Control. Check for simultaneous Show Desktop when using spread to hide. Confirm the helper exits on quit, both original switches are restored and no new login item is registered.
 
 1. Build on a clean checkout. Launch Apsio from Finder. Open one selected app and verify the grid hides. Reopen it and check that search starts empty.
 2. Run `./test.sh` for model invariants, invalid input, moves, persistence, duplicate bundles, and storage errors.

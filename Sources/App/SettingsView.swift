@@ -24,7 +24,7 @@ struct SettingsView: View {
 
             HStack(spacing: 4) {
                 ForEach([Phrase.general, .design, .gridOptions, .motion, .updates], id: \.self) { tab in
-                    let selected = session.pane == tab || (tab == .general && session.pane == .dockApps)
+                    let selected = session.pane == tab || (tab == .general && session.settingsDetail)
                     Button {
                         session.recording = false
                         session.pane = tab
@@ -47,6 +47,7 @@ struct SettingsView: View {
             Group {
                 switch session.pane {
                 case .dockApps: DockSettings(session: session)
+                case .trackpad: TrackpadSettings(session: session)
                 case .design: design
                 case .gridOptions: grid
                 case .motion: motion
@@ -57,7 +58,7 @@ struct SettingsView: View {
             .frame(minHeight: 287, alignment: .top)
             divider
             HStack {
-                if session.pane == .dockApps {
+                if session.settingsDetail {
                     Button { session.pane = .general } label: {
                         Label(session.t(.general), systemImage: "chevron.left").foregroundStyle(Theme.muted)
                             .padding(.horizontal, 8).frame(height: 32)
@@ -122,23 +123,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
             if DockSettings.available {
-                HStack {
-                    rowTitle(.dockApps, "dock.rectangle")
-                    Spacer()
-                    Button {
-                        session.recording = false
-                        session.pane = .dockApps
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(session.t(.dockConfigure))
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                        }
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(session.tint)
-                        .padding(.horizontal, 10).frame(height: 27)
-                    }
-                    .buttonStyle(Press(fill: session.tint.opacity(0.09), radius: 7))
-                    .accessibilityLabel(session.t(.dockApps) + " · " + session.t(.dockConfigure))
-                }
+                detailRow(.dockApps, "dock.rectangle")
             }
             divider
             HStack {
@@ -181,6 +166,10 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityElement(children: .combine)
             }
+            detailRow(.trackpad, "hand.pinch")
+                #if WINDOW_TESTS
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.padRow = $0 }
+                #endif
             HStack {
                 rowTitle(.login, "power")
                 Spacer()
@@ -198,6 +187,38 @@ struct SettingsView: View {
                     .toggleStyle(.switch).labelsHidden()
             }
         }
+    }
+
+    private func detailRow(_ title: Phrase, _ symbol: String) -> some View {
+        Button {
+            session.recording = false
+            session.trackpadFeedback = nil
+            session.pane = title
+        } label: {
+            HStack {
+                rowTitle(title, symbol)
+                if title == .trackpad {
+                    Text("Beta").font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(session.tint).padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(session.tint.opacity(0.12), in: Capsule())
+                    if session.preferences.trackpadEnabled {
+                        Image(systemName: session.trackpadStatus == .ready ? "checkmark.circle.fill" : "exclamationmark.circle")
+                            .font(.system(size: 12)).foregroundStyle(session.tint)
+                    }
+                }
+                Spacer()
+                HStack(spacing: 6) {
+                    Text(session.t(.dockConfigure))
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                }
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(session.tint)
+                .padding(.horizontal, 10).frame(height: 27)
+                .background(session.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 7))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(session.t(title) + " · " + session.t(.dockConfigure))
     }
 
     private var design: some View {

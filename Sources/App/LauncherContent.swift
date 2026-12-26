@@ -59,6 +59,37 @@ final class LauncherContent {
         layer.add(fade, forKey: appearanceKey)
     }
 
+    // Apply the hand's progress only to presentation layers. Each sample eases back to
+    // identity on its own, even when a finger lifts early or a device disconnects.
+    func followPinch(_ progress: CGFloat) {
+        guard let layer = window.contentView?.layer, !window.styleMask.contains(.fullScreen) else { return }
+        let duration = session.preferences.motion.duration(
+            .window, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+        guard duration > 0, progress < 1 else { layer.removeAnimation(forKey: appearanceKey); return }
+        let remaining = 1 - min(1, max(0, progress))
+        let scale = 1 - 0.065 * remaining
+        let bounds = layer.bounds
+        let dx = bounds.width * (0.5 - layer.anchorPoint.x) * (1 - scale)
+        let dy = bounds.height * (0.5 - layer.anchorPoint.y) * (1 - scale)
+        var transform = CATransform3DMakeScale(scale, scale, 1)
+        transform.m41 = dx
+        transform.m42 = dy
+        let zoom = CABasicAnimation(keyPath: "transform")
+        zoom.fromValue = NSValue(caTransform3D: transform)
+        zoom.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1 - 0.33 * remaining
+        fade.toValue = 1.0
+        let group = CAAnimationGroup()
+        group.duration = duration * 1.7
+        zoom.duration = group.duration
+        fade.duration = group.duration
+        group.animations = [zoom, fade]
+        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(group, forKey: appearanceKey)
+    }
+
     func scheduleTrim(after delay: Duration = .seconds(15)) {
         window.contentView?.layer?.removeAnimation(forKey: appearanceKey)
         cleanup?.cancel()
