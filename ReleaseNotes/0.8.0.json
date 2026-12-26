@@ -1,0 +1,25 @@
+{
+  "version": "0.8.0",
+  "highlights": {
+    "en": [
+      "Open Apsio with a four-finger pinch on your trackpad (beta).",
+      "Pinch again or spread your fingers to hide the grid.",
+      "On supported Macs, Apsio temporarily turns off the system Apps pinch."
+    ],
+    "ru": [
+      "Открывайте Apsio сведением большого и ещё трёх пальцев на трекпаде (бета).",
+      "Чтобы скрыть сетку, сведите пальцы ещё раз или выберите разведение.",
+      "На совместимых Mac Apsio временно отключает системный жест «Приложения»."
+    ],
+    "de": [
+      "Öffne Apsio mit einer Vierfingergeste auf dem Trackpad (Beta).",
+      "Zum Ausblenden kannst du die Finger erneut zusammenführen oder spreizen.",
+      "Auf kompatiblen Macs deaktiviert Apsio die Geste für „Apps“ vorübergehend."
+    ],
+    "es": [
+      "Abre Apsio juntando el pulgar y otros tres dedos en el trackpad (beta).",
+      "Para ocultar la cuadrícula, vuelve a juntar los dedos o elige separarlos.",
+      "En los Mac compatibles, Apsio desactiva temporalmente el gesto de Apps del sistema."
+    ]
+  }
+}
