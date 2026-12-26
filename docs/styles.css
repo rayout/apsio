@@ -163,9 +163,25 @@ figcaption { text-align: center; margin: clamp(18px, 1.8vw, 28px) auto 0; positi
 .pair { display: grid; grid-template-columns: 1fr 1.14fr; column-gap: 9%; row-gap: 42px; align-items: start; padding: clamp(72px, 8.5vw, 125px) 0 }
 .release, #shortcuts { border-top: 1px solid var(--line) }
 .release.pair { padding-block: clamp(36px, 5vw, 72px); align-items: center; scroll-margin-top: 20px; row-gap: 16px }
-.release h2 { font-size: clamp(31px, 3.2vw, 48px); line-height: 1.08; letter-spacing: -.042em; margin: 14px 0 0 }
+.release h2 { font-size: clamp(31px, 3.2vw, 48px); line-height: 1.08; letter-spacing: -.042em; margin: 14px 0 16px; text-wrap: balance }
 .release .release-copy p { max-width: 46ch; text-wrap: pretty }
-.release-copy a { margin-top: 11px }
+.update-card {
+  border: 1px solid #c9f7453d; border-radius: 22px; padding: clamp(20px, 2.2vw, 32px);
+  background: linear-gradient(120deg, #c9f74513, #c9f74503), #1c1d21;
+}
+.update-heading, .update-heading h3 { display: flex; align-items: center; gap: 10px }
+.update-heading { justify-content: space-between; flex-wrap: wrap }
+.update-heading h3 { font-size: clamp(1.02rem, 1.55vw, 1.3rem) }
+.update-heading .icon { color: var(--lime) }
+.update-heading .text-link {
+  color: var(--lime); min-height: 38px; padding-inline: 13px;
+  font-size: .9rem; border-radius: 10px; background: #c9f74518;
+}
+.update-heading .text-link:hover { background: #c9f74526 }
+.update-card ul { padding-left: 1.2em; margin: 16px 0 0; line-height: 1.48 }
+.update-card li { padding-left: .3em; text-wrap: pretty }
+.update-card li + li { margin-top: 9px }
+.update-card li::marker { color: var(--lime) }
 h2 { font-size: clamp(42px, 4.65vw, 72px); line-height: 1.04; margin: 20px 0 }
 h3 { font-weight: 580; letter-spacing: -.025em; font-size: 1.35rem }
 .pair p { max-width: 39ch }
@@ -343,6 +359,12 @@ body:has(dialog[open]) { overflow: hidden }
   kbd { min-width: 28px; padding: 2px 7px }
   footer { padding-block: 23px 34px; flex-direction: column; gap: 14px }
   footer nav { gap: 25px }
+}
+@media (max-width: 380px) {
+  .update-card { padding: 18px 15px }
+  .update-heading { gap: 5px }
+  .update-heading h3 { gap: 6px; font-size: .96rem }
+  .update-heading .text-link { gap: 4px; padding-inline: 8px; font-size: .82rem }
 }
 @media (max-height: 540px) {
   #cinema {

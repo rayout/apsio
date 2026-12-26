@@ -254,7 +254,7 @@ enum Phrase: String, CaseIterable {
     case motion, motionSpeed, motionAuto, motionSmooth, motionQuick, motionOff
     case motionWindow, motionPages, motionFolders, motionPanels, motionReduced
     case updates, automaticChecks, updateHint, checkNow, checking, updateAvailable
-    case upToDate, checkFailed, lastChecked, openRelease, checkPrompt
+    case upToDate, checkFailed, checkLimited, lastChecked, openRelease, checkPrompt, whatsNew, noReleaseNotes
     case shortcutBusy, shortcutSystem, shortcutReserved, manualShortcut, modifierHint, lime
 
     case boards, boardsToggle, boardsHint, boardToday, boardQuick, boardAdd

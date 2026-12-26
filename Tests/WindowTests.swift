@@ -70,10 +70,21 @@ enum WindowTests {
     }()
 
     static var releaseChecks = 0
+    private static var summaryChecks = 0
+    private static let buildVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String
+    private static var fixtureVersion = buildVersion
 
-    static func latestRelease() async throws -> Release {
-        releaseChecks += 1
-        return Release("v99.0.0")!
+    static func makeUpdateChecker() -> UpdateChecker {
+        let preview = arguments.contains("--updates-window")
+        return UpdateChecker(defaults: defaults, installed: preview ? "0.7.5" : buildVersion, fetch: {
+            releaseChecks += 1
+            return Release(preview ? "v" + fixtureVersion : "v99.0.0")!
+        }, fetchNotes: { release in
+            summaryChecks += 1
+            guard preview, release.version == buildVersion else { throw URLError(.fileDoesNotExist) }
+            let project = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+            return try Data(contentsOf: project.appendingPathComponent("ReleaseNotes/\(release.version).json"))
+        })
     }
 
     static var requests: [URL] = []
@@ -1670,6 +1681,50 @@ enum WindowTests {
                   requests.count == 9 && requests.last == safari.url && session.lastOpenedIDs.first == safari.id && !window.isVisible)
     }
 
+    private static func checkUpdates(_ delegate: AppDelegate) async throws {
+        let session = delegate.session!, window = delegate.window!, updates = delegate.updates
+        let original = session.grid
+        session.preferences.motion.speed = .off
+        session.preferences.desktop.accent = .lime
+        session.preferences.theme = .dark
+        session.preferences.compactHeader = true
+        session.preferences.automaticUpdateChecks = true
+        await settle()
+        try check("Проверка оставляет сетку открытой до нажатия на шестерёнку",
+                  !session.modal && updates.unread && session.grid == original && updates.notes?.complete == true)
+        try await click(832, 35, in: window)
+        try check("Шестерёнка с точкой открывает сразу нужный выпуск",
+                  session.showingSettings && session.pane == .updates && !updates.unread &&
+                  updates.available?.version == buildVersion)
+        var summaries = Set<[String]>()
+        for (language, theme) in [(Language.ru, Appearance.dark), (.en, .light), (.de, .dark), (.es, .light)] {
+            session.preferences.language = language
+            session.preferences.theme = theme
+            await settle()
+            let items = updates.highlights(in: session.strings.language.rawValue)
+            try check("Карточка \(language.rawValue) меняет язык без новых запросов",
+                      (1...3).contains(items.count) && items == updates.notes?.highlights[language.rawValue] &&
+                      summaries.insert(items).inserted &&
+                      releaseChecks == 1 && summaryChecks == 1 && !updates.unread)
+            try snapshot(window, "ReleaseCard-" + language.rawValue)
+        }
+        session.preferences.language = .ru
+        session.preferences.theme = .dark
+        fixtureVersion = "99.0.1"
+        updates.checkNow()
+        await settle()
+        try check("Выпуск без перевода не показывает устаревшие пункты",
+                  updates.notes == nil && updates.available?.version == fixtureVersion && !updates.unread &&
+                  updates.status == .available && summaryChecks == 2 && session.grid == original && requests.isEmpty)
+        try snapshot(window, "ReleaseCard-unavailable")
+        session.pane = .general
+        session.toggleSettings()
+        await settle()
+        try await click(832, 35, in: window)
+        try check("После прочтения шестерёнка сохраняет выбранную вкладку",
+                  session.showingSettings && session.pane == .general && session.grid == original)
+    }
+
     static func run(_ delegate: AppDelegate) async {
         if arguments.contains("--manual-settings") { return }
         let session = delegate.session!
@@ -1705,6 +1760,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--updates-window") {
+                try await checkUpdates(delegate)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Updates window OK")
+                exit(0)
+            }
             if arguments.contains("--features-window") {
                 try await checkFeatures(delegate, key: { key($0, $1, command: $2) })
                 try FileManager.default.removeItem(at: store.directory)

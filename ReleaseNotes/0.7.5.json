@@ -1,0 +1,25 @@
+{
+  "version": "0.7.5",
+  "highlights": {
+    "en": [
+      "Start a new search while the last app is still opening.",
+      "The grid responds faster to repeated shortcut presses.",
+      "Search stays responsive while the app list refreshes."
+    ],
+    "ru": [
+      "Начинайте новый поиск, пока открывается первое приложение.",
+      "Сетка быстрее откликается на повторный вызов.",
+      "Список приложений обновляется в фоне, не прерывая поиск."
+    ],
+    "de": [
+      "Starte die nächste Suche, während die erste App noch lädt.",
+      "Das Raster reagiert schneller auf wiederholten Tastendruck.",
+      "Die App-Liste wird aktualisiert, ohne die Suche zu unterbrechen."
+    ],
+    "es": [
+      "Empieza otra búsqueda mientras se abre la primera app.",
+      "La cuadrícula responde más rápido al repetir el atajo.",
+      "La lista de apps se actualiza sin interrumpir la búsqueda."
+    ]
+  }
+}

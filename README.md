@@ -2,7 +2,7 @@
 
 A native macOS app launcher with a customizable grid, nested folders, and keyboard shortcuts.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.5) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.7.6) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
@@ -11,12 +11,12 @@ A native macOS app launcher with a customizable grid, nested folders, and keyboa
 Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
 1. If Apsio is running, bring its window to the front and press **⌘Q**.
-2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.7.6/Apsio-0.7.6-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.6/Apsio-0.7.6-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
 3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
 
 ### If macOS can’t verify Apsio
 
-This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.7.5). **If macOS reports damage or malware, stop and leave the app closed.**
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.7.6). **If macOS reports damage or malware, stop and leave the app closed.**
 
 1. Try to open Apsio from **Applications**, then dismiss the verification alert.
 2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
@@ -122,7 +122,9 @@ In **Settings → Motion**, pick Auto, Smooth, Quick, or Off. You can control wi
 
 In **Settings → Updates**, choose **Check now** or enable automatic checks. By default, Apsio makes no update requests. If enabled, Apsio checks the [latest stable GitHub release](https://github.com/rayout/apsio/releases/latest) once a day while running. The check sends no layout, app list, or user ID. GitHub receives the connection's IP address.
 
-A small dot by Settings marks a new version. Viewing Updates clears the dot for that version. Use **View on GitHub** to read the release notes and download the DMG or ZIP. Quit Apsio and replace your copy to install it. Apsio never downloads or installs a release in the background.
+A dot on Settings marks a new version. Hover over the gear for a quick preview or click it to open **What’s new**. The card shows up to three highlights in your chosen app language. Opening Updates clears the dot for that version.
+
+When an update is available, Apsio requests one small summary file from the official GitHub repository. It includes all four translations, so switching languages works offline. If the summary is missing, **View on GitHub** still opens the official release with the full notes, DMG and ZIP. Quit Apsio and replace your copy to install it. Apsio never downloads or installs the app in the background.
 
 ### Responsiveness
 
@@ -157,7 +159,7 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.7.5-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.7.6-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
 
@@ -183,6 +185,8 @@ Run `./test.sh --boards` for Home and board model tests and `./test.sh --board-w
 Run `./test.sh --icons` to exercise the editor in one isolated window and capture its appearance in `.build/Icons*.png`.
 
 Run `./test.sh --smart` for launch frequency and the two smart sections or `./test.sh --updates` for update checks. Both use local fixtures without network access or app launches.
+
+Run `./test.sh --updates-window` for the update card in four languages, using an isolated window and local release data. Captures go to `.build/ReleaseCard-*.png`. Before publishing a release, add its [localized highlights](SPEC.md#release-highlights) and run `./test.sh --updates`.
 
 See the [design and test plan](SPEC.md) for implementation details.
 

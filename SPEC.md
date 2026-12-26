@@ -1,4 +1,4 @@
-# Apsio 0.7.5
+# Apsio 0.7.6
 
 Apsio is for people who remember where they put an app. Its main view is a grid of Mac applications. Opening an app takes a click or Return. The window hides on success. A missing app leaves the grid open with a message and a way to refresh.
 
@@ -18,12 +18,18 @@ Apsio is for people who remember where they put an app. Its main view is a grid 
 - Light, dark, and system appearance apply to the grid, folder editor, and settings. The seven accents include lime (#C9F745 in dark mode and #4B690D on light surfaces).
 - The optional compact header combines navigation and search in one row. It frees 58 points for the grid and preserves the configured row and column counts.
 - Motion defaults to Auto. Smooth and Quick adjust the duration of four independent effects. Off and the macOS Reduce Motion setting take precedence over individual switches. Typing in search always updates results immediately.
-- Update checking is opt-in. The app checks at most once per 24 hours while running, or on demand. An unread stable release adds a dot to Settings until the user views Updates. The release page opens on GitHub only after a click. No installer, background downloads, notifications, or modal prompts.
+- Update checking is opt-in. The app checks at most once per 24 hours while running, or on demand. An unread stable release adds a dot to Settings until the user views Updates. Hovering over the marked gear shows a summary. Clicking it goes directly to Updates. Keyboard and menu commands keep their normal behavior. Only a separate click on the release link opens GitHub. No installer downloads, notifications or modal prompts.
 - The menu bar icon is on by default. The other modes show both the Dock and menu bar icons or hide both. A macOS reopen request shows the existing window when it is hidden, minimized or behind another app. Reopening the focused launcher orders out its window and preserves any editor draft. A global shortcut and a left click on the menu bar icon use the same toggle. Explicit Show and Settings commands always reveal the window. A second copy forwards a reopen request to an already launched instance before reading the layout.
 - Both headers accept a click anywhere on the back arrow, the gap or the current folder name. A nested folder retains a separate shortcut to Home. On opening a text editor, the first input takes focus after the menu closes. Website editors focus the address.
 - Shortcut registration and launch at login are opt-in. The app does not change system gestures or Spotlight, install apps, monitor windows, or sync data.
 
 The optional Apps replacement affects the pinned Dock tile only. It leaves the Spotlight application browser, its ⌘1 filter, system gestures and ⌘Space intact. The user previews and confirms either direction in General. A pin stays after quitting regardless of activation policy. Closing the preview, quitting, and resetting preferences never edit the Dock.
+
+## Release highlights
+
+Before tagging a release, commit `ReleaseNotes/<version>.json` to `main` using [0.7.5](ReleaseNotes/0.7.5.json) as the example. Match `CFBundleShortVersionString` exactly, without a leading v. Give each of `en`, `ru`, `de` and `es` one to three distinct plain-text lines in `highlights`. Aim for one short sentence per change. The limit is 96 characters per line and 12 KiB for the file. Run `./test.sh --updates` to validate the current release. Keep older files in place.
+
+After confirming a newer stable version, fetch its file from `https://raw.githubusercontent.com/rayout/apsio/main/ReleaseNotes/<version>.json` unless a complete summary is already saved. No locale is sent. The app only uses the selected interface language, including the resolved System choice. It stores one validated summary in UserDefaults, ignores mismatched versions and drops old text when the version changes. The official release link works even if the summary is unavailable. A failed version check preserves cached information. If GitHub reports an exhausted quota and reset time, show that time in the app locale.
 
 ## Home
 
@@ -86,7 +92,7 @@ A board puts a few useful links and apps next to a clock, a week strip, a note o
 6. Test a conflicting shortcut and a free one. Check that the existing binding survives a failed change. Verify login behavior separately in a test account.
 7. Test a file drop, export and import through the macOS panels, a missing app, and recovery after a failed save. Check the universal ZIP on both processor families before claiming runtime support on both.
 8. Toggle the compact header on Home, in a folder, and during search. Verify drop targets and keyboard access. Check both paging directions, fast reversals, opening the window during a fade, disabling individual effects, and preference restoration after a restart. Check macOS Reduce Motion in a test account.
-9. Run `./test.sh --updates` for scheduling, malformed responses, offline behavior, version comparisons, and read state. In the window test, a synthetic release exercises the badge without contacting GitHub. Verify the real endpoint with Check now in a local build.
+9. Run `./test.sh --updates` for scheduling, malformed responses, cancellation, offline behavior, version and language matching, quota errors and read state. Run `./test.sh --updates-window` to click the marked gear and check both themes, all four translations and the missing-summary state in one isolated window. Inspect `.build/ReleaseCard-*.png`. These tests never contact GitHub.
 
 10. Run `./test.sh --smart`. Check stale dates on a running or favorite app, successful and failed launches, date preservation on update, and the independence of Manual and Suggestions. Check exact sliding cutoffs, stable ties, legacy data, failed launches, persistence and restoring the manual grid.
 11. Build with `./build.sh --dmg`, verify the image, mount it read-only and copy the app to a temporary directory. Verify the architectures, signature, Applications symlink and displayed version. A separate clean Mac is required to evaluate first launch of a quarantined download.

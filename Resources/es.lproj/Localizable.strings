@@ -100,8 +100,11 @@
 "checkNow" = "Comprobar ahora";
 "checking" = "Comprobando…";
 "updateAvailable" = "Versión %@ disponible";
+"whatsNew" = "Novedades de la versión %@";
+"noReleaseNotes" = "El resumen aún no está disponible. Consulta los detalles en GitHub.";
 "upToDate" = "Apsio está al día";
 "checkFailed" = "No se pudo comprobar si hay actualizaciones. Inténtalo más tarde.";
+"checkLimited" = "Se alcanzó el límite de GitHub. Inténtalo de nuevo después de %@.";
 "lastChecked" = "Última comprobación %@";
 "openRelease" = "Ver en GitHub";
 "checkPrompt" = "Buscar nuevas versiones en GitHub";

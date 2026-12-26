@@ -34,8 +34,9 @@ if [[ "${1:-}" == "--board-window" ]]; then
     exit 0
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window)
         case "$1" in
+            --updates-window) flag=updates-window; name=updates-window; marker="Updates window" ;;
             --features-window) flag=features-window; name=features-window; marker="Features window" ;;
             --editor-focus) flag=editor-focus; name=editor-focus; marker=Focus ;;
             --home-window) flag=home-window; name=home-window; marker=Home ;;

@@ -103,18 +103,21 @@ struct LauncherView: View {
                     .disabled(session.readOnly || (site && !session.canEditBoards))
                     .help(session.t(site ? .boardAddSite : .createFolder) + "  ⌘N")
                 }
-                Button(action: session.toggleSettings) {
+                Button {
+                    if unreadRelease != nil { session.pane = .updates }
+                    session.toggleSettings()
+                } label: {
                     Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
                         .frame(width: 34, height: 34)
                 }
                 .buttonStyle(toolbarStyle)
                 .foregroundStyle(compact ? Theme.muted : Theme.text)
                 .overlay(alignment: .topTrailing) {
-                    if session.preferences.automaticUpdateChecks && updates.unread {
+                    if unreadRelease != nil {
                         UpdateDot(tint: session.tint).padding(2)
                     }
                 }
-                .help(settingsTitle + "  ⌘,")
+                .help(settingsHelp)
                 .accessibilityLabel(settingsTitle)
                 Menu {
                     if session.atHome {
@@ -173,8 +176,19 @@ struct LauncherView: View {
         .padding(.top, 5)
     }
 
+    private var unreadRelease: Release? {
+        session.preferences.automaticUpdateChecks && updates.unread ? updates.available : nil
+    }
+
+    private var settingsHelp: String {
+        let label = settingsTitle + "  ⌘,"
+        guard unreadRelease != nil else { return label }
+        let lines = updates.highlights(in: session.strings.language.rawValue)
+        return lines.isEmpty ? label : label + "\n\n" + lines.map { "• " + $0 }.joined(separator: "\n")
+    }
+
     private var settingsTitle: String {
-        if session.preferences.automaticUpdateChecks && updates.unread, let release = updates.available {
+        if let release = unreadRelease {
             return session.t(.settings) + " · " + session.t(.updateAvailable, release.version)
         }
         return session.t(.settings)

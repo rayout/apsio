@@ -95,13 +95,15 @@ struct CoreTests {
         defaults.set(true, forKey: "showLabels")
         try check("Недопустимые параметры заменяются стандартными", Preferences(from: defaults) == Preferences())
 
+        try check("Краткие описания поддерживают все языки приложения",
+                  Set(Language.allCases.filter { $0 != .system }.map(\.rawValue)) == ReleaseNotes.languages)
         for language in Language.allCases where language != .system {
             let strings = Strings(language)
             try check("Перевод всех фраз \(language.rawValue)", Set(strings.values.keys) == Set(Phrase.allCases.map(\.rawValue))
                 && !strings.values.values.contains(where: \.isEmpty))
             try check("Подстановка имени и номера \(language.rawValue)",
                       [Phrase.page, .moveToPage, .moveToFolder, .dissolveInfo, .launchFailed,
-                       .days, .updateAvailable, .lastChecked, .shortcutBusy, .shortcutSystem, .shortcutReserved].allSatisfy {
+                       .days, .updateAvailable, .whatsNew, .lastChecked, .checkLimited, .shortcutBusy, .shortcutSystem, .shortcutReserved].allSatisfy {
                           strings.text($0, "%@–Mixed").contains("%@–Mixed")
                       })
         }

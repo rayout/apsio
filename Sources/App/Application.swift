@@ -171,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
-    private(set) lazy var updates = UpdateChecker(defaults: defaults, fetch: WindowTests.latestRelease)
+    private(set) lazy var updates = WindowTests.makeUpdateChecker()
     #else
     private let defaults = UserDefaults.standard
     private(set) lazy var updates = UpdateChecker(defaults: defaults)

@@ -1,0 +1,25 @@
+{
+  "version": "0.7.6",
+  "highlights": {
+    "en": [
+      "Hover over the gear with a dot to preview an update.",
+      "Click it to see up to three changes in your language.",
+      "Saved highlights stay available offline."
+    ],
+    "ru": [
+      "У шестерёнки с точкой теперь есть подсказка об обновлении.",
+      "Щелчок открывает карточку «Что нового» на вашем языке.",
+      "Сохранённое описание доступно и без интернета."
+    ],
+    "de": [
+      "Bewege den Zeiger auf das Zahnrad mit Punkt, um eine Vorschau zu sehen.",
+      "Ein Klick zeigt bis zu drei Neuerungen in deiner Sprache.",
+      "Gespeicherte Hinweise bleiben offline verfügbar."
+    ],
+    "es": [
+      "Pasa el cursor por el engranaje con un punto para ver un avance.",
+      "Haz clic para ver hasta tres novedades en tu idioma.",
+      "El resumen guardado también está disponible sin conexión."
+    ]
+  }
+}

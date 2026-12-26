@@ -100,8 +100,11 @@
 "checkNow" = "Check now";
 "checking" = "Checking…";
 "updateAvailable" = "Version %@ is available";
+"whatsNew" = "What’s new in %@";
+"noReleaseNotes" = "A summary isn’t available yet. See the full release on GitHub.";
 "upToDate" = "Apsio is up to date";
 "checkFailed" = "Couldn’t check for updates. Try again later.";
+"checkLimited" = "GitHub’s rate limit was reached. Try again after %@.";
 "lastChecked" = "Last checked %@";
 "openRelease" = "View on GitHub";
 "checkPrompt" = "Check GitHub for a new version";
