@@ -8,9 +8,21 @@ A native macOS app launcher with a customizable grid, nested folders, and keyboa
 
 ## Getting started
 
-Apsio runs on macOS 14 Sonoma or later. Open the [universal DMG](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.dmg), drag Apsio to Applications and eject the disk image. You can also download the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.zip). Open Apsio once, then click the nine dots in the menu bar whenever you need the grid.
+Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
-Both downloads contain the same app for Apple silicon and Intel. This build is ad hoc signed and hasn’t been notarized by Apple. macOS may block an app downloaded from the internet. You can [build it on your Mac](#build-from-source) with Apple’s Command Line Tools.
+1. If Apsio is running, bring its window to the front and press **⌘Q**.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.7.5/Apsio-0.7.5-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
+
+### If macOS can’t verify Apsio
+
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.7.5). **If macOS reports damage or malware, stop and leave the app closed.**
+
+1. Try to open Apsio from **Applications**, then dismiss the verification alert.
+2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
+3. Choose **Open Anyway** for Apsio. If you see **Open** first, click it. Confirm in macOS when prompted.
+
+The button is available for about an hour after a blocked attempt. If it has expired, try opening Apsio again. See [Apple’s guide](https://support.apple.com/en-us/guide/mac-help/mh40616/mac) or [build Apsio from source](#build-from-source).
 
 ## Arrange your apps
 
@@ -181,3 +193,7 @@ See the [design and test plan](SPEC.md) for implementation details.
 ## Contributors
 
 [rayout](https://github.com/rayout) · [OpenAI Codex](https://github.com/codex)
+
+## License
+
+Apsio’s source code and documentation are available under the [MIT License](LICENSE). Third-party app icons and trademarks shown in screenshots and videos belong to their respective owners.

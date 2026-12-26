@@ -175,11 +175,27 @@ h3 { font-weight: 580; letter-spacing: -.025em; font-size: 1.35rem }
 .keys div + div, details + details { border-top: 1px solid var(--line) }
 dd { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem }
 kbd { background: linear-gradient(#2b2b30,#212125); color: #e8e7ea; border: 1px solid #ffffff24; box-shadow: 0 2px 0 #ffffff36; padding: 2px 9px; min-width: 33px; text-align: center; font: 500 .94rem/1.65 var(--font); border-radius: 7px }
-.install { padding: clamp(40px, 5.2vw, 78px); border-radius: 34px; background: radial-gradient(ellipse at 2% 110%, #3b442a, transparent 57%), #1a1b19; border: 1px solid var(--line); align-items: center }
+.install { padding: clamp(40px, 5.2vw, 78px); border-radius: 34px; background: radial-gradient(ellipse at 2% 110%, #3b442a, transparent 57%), #1a1b19; border: 1px solid var(--line); align-items: start }
 .downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin-top: 26px }
 .downloads a.text-link { min-height: 44px; white-space: nowrap }
-.install .steps p { margin: .9em 0; max-width: 46ch }
-.steps p + p { font-size: .93rem }
+.setup { border-top: 1px solid var(--line); padding-top: 24px; margin-top: 32px }
+.source-links { display: flex; flex-wrap: wrap; gap: 0 22px }
+.install .text-link { min-height: 40px }
+.install strong { font-weight: 580; color: var(--text) }
+.install .setup p, .install .steps p:not(.eyebrow) { margin: .8em 0; max-width: 48ch; font-size: 1rem; text-wrap: pretty }
+.steps { scroll-margin-top: 26px }
+.steps h3 { margin-top: 19px; font-size: clamp(1.55rem, 2.15vw, 2rem); line-height: 1.15; letter-spacing: -.035em; text-wrap: balance }
+.steps p a { color: var(--text); text-decoration: underline; text-underline-offset: .17em; text-decoration-color: var(--lime) }
+.steps p a:hover { color: var(--lime) }
+.install .steps p.caution, .install .steps p.window-note { font-size: .92rem }
+.steps ol { padding: 0; margin: 22px 0 16px; list-style: none; counter-reset: step }
+.steps li { counter-increment: step; display: flow-root; position: relative; padding-left: 38px; color: var(--muted); line-height: 1.52 }
+.steps li + li { margin-top: 16px }
+.steps li::before {
+  content: counter(step); position: absolute; top: 0; left: 0; display: grid; place-items: center;
+  width: 25px; height: 25px; color: var(--lime); background: #c9f74514;
+  border: 1px solid #c9f74540; border-radius: 50%; font: 600 .8rem/1 ui-monospace, Menlo, monospace;
+}
 .text-link { display: inline-flex; gap: 6px; font-size: .95rem; font-weight: 600; padding-block: 4px }
 .text-link .icon { color: var(--lime) }
 summary { line-height: 1.4; font-weight: 520; font-size: 1.1rem; padding: 21px 0; cursor: pointer; list-style: none }
@@ -256,6 +272,9 @@ body:has(dialog[open]) { overflow: hidden }
   .pair p:not(.eyebrow) { max-width: none }
   h2 br { display: none }
   .install { padding: 30px; gap: 36px; border-radius: 24px }
+  .steps { border-top: 1px solid var(--line); padding-top: 30px; scroll-margin-top: 10px }
+  .steps h3 { margin-top: 12px }
+  .setup { margin-top: 20px; padding-top: 20px }
   .questions { margin-top: -28px }
   .orbit .icon { width: 17px; height: 17px; top: -9% }
   .brand { font-size: 1.35rem; gap: 6px }

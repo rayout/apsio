@@ -53,6 +53,7 @@ for locale in Resources/*.lproj; do
     cp -R "$locale" "$contents/Resources/"
 done
 cp "$icon" "$contents/Resources/ProjectResume.icns"
+cp LICENSE "$contents/Resources/LICENSE"
 mv -f "$binary" "$contents/MacOS/Apsio"
 plutil -lint "$contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"
