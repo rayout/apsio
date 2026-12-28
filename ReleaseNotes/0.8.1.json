@@ -1,0 +1,25 @@
+{
+  "version": "0.8.1",
+  "highlights": {
+    "en": [
+      "Drag apps from the grid or Recents to Favorites. The original icons stay in place.",
+      "Pin several apps together and undo the whole drop with ⌘Z.",
+      "The grid hides when you switch apps. Settings and editors stay open."
+    ],
+    "ru": [
+      "Перетаскивайте приложения из сетки и «Недавних» в избранное. Значки останутся на месте.",
+      "Закрепляйте несколько приложений сразу. Одно нажатие ⌘Z отменит всё добавление.",
+      "При переходе в другую программу сетка скрывается. Настройки и редакторы остаются открытыми."
+    ],
+    "de": [
+      "Ziehe Apps aus dem Raster oder den zuletzt verwendeten Apps in die Favoriten.",
+      "Füge mehrere Apps auf einmal hinzu und mache den Vorgang mit ⌘Z rückgängig.",
+      "Beim App-Wechsel verschwindet das Raster. Einstellungen und Editoren bleiben offen."
+    ],
+    "es": [
+      "Arrastra apps de la cuadrícula o de Recientes a Favoritos sin mover los iconos originales.",
+      "Añade varias apps a la vez y deshaz la acción con ⌘Z.",
+      "La cuadrícula se oculta al cambiar de app. Los ajustes y editores siguen abiertos."
+    ]
+  }
+}
