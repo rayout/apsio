@@ -3,6 +3,7 @@ import Combine
 
 enum Destination: Hashable {
     case before(String), after(String), center(String), group(String), page(Int), pageArrow(Int), slot(Int), homeGroup(UUID)
+    case favorites
 }
 
 enum FolderAction: Equatable {
@@ -35,6 +36,9 @@ final class Session: ObservableObject {
     var manualCount: Int { counts[Layout.rare] ?? 0 }
     var itemCount: Int { searching || catalogView ? items.count : (counts[group] ?? 0) }
     private(set) var favoriteIDs: [String] = []
+    var showsQuickStrip: Bool {
+        !searching && !onBoard && (!favoriteIDs.isEmpty || (atHome && preferences.showRecents))
+    }
     private var lastNamedPage = 0
     var maxNamedPage: Int { atHome ? lastNamedPage : 0 }
     func pageTitle(_ number: Int) -> String {
@@ -347,6 +351,7 @@ final class Session: ObservableObject {
     }
 
     @Published var hovering: Destination?
+    @Published var offeringFavorites = false
     private var searchResults = SearchIndex.Results()
     func keyboardMatch(for id: String?) -> SearchIndex.Alternate? {
         searchResults.correction(for: id)
@@ -878,6 +883,8 @@ final class Session: ObservableObject {
         guard !readOnly, !modal, parent(of: item) != nil else { return }
         let ids = batch(item)
         switch target {
+        case .favorites:
+            addFavorites(ids)
         case .slot(let slot):
             guard canArrange else { return }
             if commit({ try $0.place(ids, in: group, at: slot, visible: items) }) { reveal(item) }
@@ -951,6 +958,31 @@ extension Session {
 
     @discardableResult
     func pin(_ id: String) -> Bool { commit { $0.pin(id) } }
+
+    func canAddFavorites(_ ids: [String]) -> Bool {
+        !readOnly && !modal && !onBoard && !ids.isEmpty &&
+        ids.allSatisfy { apps[$0] != nil && layout.identifiers[$0] != nil } &&
+        ids.contains { !favoriteIDs.contains($0) }
+    }
+
+    @discardableResult
+    func addFavorites(_ ids: [String]) -> Bool {
+        guard canAddFavorites(ids) else { return false }
+        let current = selection
+        guard commit({ $0.addFavorites(ids) }) else { return false }
+        if let current, items.contains(current) { selection = current }
+        return true
+    }
+
+    // Only pin apps already recognized by the catalog. No scans or launches on drop.
+    @discardableResult
+    func addFavoriteApplications(_ urls: [URL]) -> Bool {
+        guard !readOnly, !modal, !onBoard, !urls.isEmpty,
+              urls.allSatisfy({ $0.isFileURL && $0.pathExtension.lowercased() == "app" })
+        else { return false }
+        let ids = urls.map { "app:" + $0.standardizedFileURL.resolvingSymlinksInPath().path }
+        return addFavorites(ids)
+    }
     func insertSpace(before id: String) { _ = commit { $0.insertSpace(before: id) } }
     func removeSpace(_ id: String) { _ = commit { $0.removeSpace(id) } }
     func pack() { _ = commit { $0.pack(group) } }

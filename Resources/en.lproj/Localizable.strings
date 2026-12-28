@@ -198,6 +198,7 @@
 "favorite" = "Add to Favorites";
 "unfavorite" = "Remove from Favorites";
 "favorites" = "Favorites";
+"favoriteDragHint" = "Drag an app here to add it to Favorites";
 "recents" = "Recents";
 "showRecents" = "Show recent apps";
 "recentsHint" = "The last four apps opened through Apsio gradually replace suggestions on Home. Excludes Favorites and Rarely Used.";

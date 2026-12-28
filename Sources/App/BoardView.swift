@@ -360,7 +360,7 @@ private struct BoardShortcut: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(hint)
         .contextMenu { actions }
-        .modifier(BoardDrop(session: session, group: group, anchor: item.id))
+        .modifier(BoardDrop(session: session, group: group, anchor: item.id, appURL: app?.url))
     }
 
     @ViewBuilder private func symbol(_ side: CGFloat) -> some View {
@@ -385,6 +385,9 @@ private struct BoardShortcut: View {
             }
         } else if let app {
             Button(session.t(.locate)) { session.locate(app.id) }
+            if session.atHome && !session.readOnly {
+                Button(session.t(session.favoriteIDs.contains(app.id) ? .unfavorite : .favorite)) { session.pin(app.id) }
+            }
         }
         if session.canEditSurface {
             Divider()
@@ -411,6 +414,7 @@ private struct BoardDrop: ViewModifier {
     let session: Session
     let group: UUID
     let anchor: UUID?
+    var appURL: URL? = nil
     @ViewState private var hovering = false
     private static let internalID = "local.projectresume.board-shortcut"
 
@@ -422,6 +426,15 @@ private struct BoardDrop: ViewModifier {
                 provider.registerDataRepresentation(forTypeIdentifier: Self.internalID, visibility: .ownProcess) { done in
                     done(Data(anchor.uuidString.utf8), nil)
                     return nil
+                }
+                // Home shortcuts retain their own drag identity for reordering.
+                // Only an app shortcut offers a local URL to the Favorites strip.
+                if let appURL, session.atHome {
+                    provider.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier,
+                                                        visibility: .ownProcess) { done in
+                        done(appURL.dataRepresentation, nil)
+                        return nil
+                    }
                 }
                 return provider
             }

@@ -47,6 +47,9 @@ enum WindowTests {
     }()
     static let store = Store(directory: FileManager.default.temporaryDirectory
         .appendingPathComponent("apsio-window-\(runID.uuidString)"))
+    nonisolated static let focusTarget = Installed(
+        url: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("ApsioFocusTarget.app"),
+        bundle: "local.projectresume.tests.focus-target", name: "ApsioFocusTarget")
     // Capture only built-in macOS apps. Other installed apps remain private.
     nonisolated static let catalog = Catalog.scan(roots: [Catalog.roots[0], Catalog.roots[3]]).map { app in
         var sample = app
@@ -54,7 +57,7 @@ enum WindowTests {
         let ages = ["Digital Color Meter": 100, "Grapher": 70, "Screenshot": 36]
         sample.lastUsed = ages[app.englishName].map { Date().addingTimeInterval(-Double($0) * 86_400) }
         return sample
-    }
+    } + (CommandLine.arguments.contains("--favorites-window") ? [focusTarget] : [])
     // The test executable has no connection to the user's Dock or its restart handler.
     static var dockRefreshes = 0
     static let dock: DockLauncher = {
@@ -117,7 +120,8 @@ enum WindowTests {
     static func open(_ item: Installed, completion: @escaping @MainActor (Bool) -> Void) {
         requests.append(item.url)
         if deferOpen { launchReply = completion; return }
-        if arguments.contains("--launch-calculator"), item.url.path == "/System/Applications/Calculator.app" {
+        if (arguments.contains("--launch-calculator") && item.url.path == "/System/Applications/Calculator.app") ||
+           (arguments.contains("--favorites-window") && item.url == focusTarget.url) {
             SystemActions.open(item) { success in opened = success; completion(success) }
         } else {
             completion(true)
@@ -1440,6 +1444,182 @@ enum WindowTests {
                   window.contentView?.layer?.animation(forKey: "Apsio.appearance") == nil)
     }
 
+    private static func checkFavoriteDrops(_ delegate: AppDelegate, escape: () -> Void) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        let pointer = window.pointer
+        let original = session.layout
+        session.preferences.motion.speed = .off
+        session.preferences.desktop.accent = .lime
+        func point(_ frame: CGRect?, fraction: CGFloat = 0.5, line: Int = #line) throws -> CGPoint {
+            guard let frame, !frame.isEmpty else {
+                print("Favorites panel geometry", session.showsQuickStrip, session.atHome, session.searching,
+                      session.grid.count, session.page, pointer.frames.count, pointer.recentFrames.count,
+                      pointer.frames[.favorites] as Any, quickBars.count, window.isVisible)
+                throw Issue("Не найдена цель переноса в строке \(line)")
+            }
+            return CGPoint(x: frame.minX + fraction * frame.width, y: frame.midY)
+        }
+        func mouse(_ type: NSEvent.EventType, _ p: CGPoint) {
+            let location = NSPoint(x: p.x, y: window.contentView!.bounds.height - p.y)
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        func drag(_ start: CGRect?, to p: CGPoint, expecting hit: Bool = true,
+                  capture: String? = nil, line: Int = #line) async throws {
+            mouse(.leftMouseDown, try point(start, line: line))
+            mouse(.leftMouseDragged, p)
+            if let capture {
+                await settle()
+                try snapshot(window, capture)
+            }
+            try check("Подсветка цели соответствует допустимости переноса", (session.hovering == .favorites) == hit)
+            mouse(.leftMouseUp, p)
+            await settle()
+            try check("Завершение переноса очистило подсветку и превью",
+                      !pointer.tracking && pointer.preview == nil && session.hovering == nil && !session.offeringFavorites)
+        }
+        guard let safari = catalog.first(where: { $0.englishName == "Safari" }),
+              let notes = catalog.first(where: { $0.englishName == "Notes" }),
+              let calendar = catalog.first(where: { $0.englishName == "Calendar" }) else { throw Issue("Missing fixture") }
+        delegate.show()
+        await settle()
+        await waitForWindow { quickBars[.recents] != nil && quickBars[.favorites] != nil && pointer.frames[.favorites] != nil }
+        let left = try point(quickBars[.favorites], fraction: 0.92)
+        let right = try point(quickBars[.recents])
+        try check("Цель занимает только левую часть полосы", pointer.frames[.favorites] == quickBars[.favorites] &&
+                  pointer.frames[.favorites]?.contains(left) == true && pointer.frames[.favorites]?.contains(right) == false)
+        try await drag(pointer.frames[.center(safari.id)], to: left, capture: "FavoriteDrag")
+        try check("Пустая область закрепляет без запуска и перестановки",
+                  session.favoriteIDs == [safari.id] && original.contents == session.layout.contents && requests.isEmpty)
+        try await drag(pointer.frames[.center(safari.id)], to: left, expecting: false)
+        try await drag(pointer.frames[.center(notes.id)], to: right, expecting: false)
+        try check("Повтор и сброс в недавние ничего не меняют", session.favoriteIDs == [safari.id])
+        try await drag(pointer.recentFrames[notes.id], to: try point(pinFrame))
+        try check("Подсказку можно закрепить через плюс без открытия",
+                  requests.isEmpty && session.favoriteIDs == [safari.id, notes.id] && !session.starterIDs.contains(notes.id))
+        mouse(.leftMouseDown, try point(pointer.frames[.center(calendar.id)]))
+        mouse(.leftMouseDragged, left)
+        escape()
+        mouse(.leftMouseUp, left)
+        try check("Escape отменяет перенос", !pointer.tracking && !session.offeringFavorites &&
+                  session.favoriteIDs == [safari.id, notes.id] && requests.isEmpty)
+        session.history(redo: false)
+        session.history(redo: false)
+        session.preferences.showRecents = false
+        await settle()
+        let start = pointer.frames[.center(notes.id)]
+        let search = try point(pointer.frames[.favorites])
+        try check("Без полосы доступна временная цель вверху", quickBars.isEmpty && search.y < 70)
+        try await drag(start, to: search, capture: "FavoriteHiddenStrip")
+        guard let compact = pointer.frames[.favorites] else { throw Issue("Нет области для второго закрепления") }
+        try check("Первое закрепление открывает компактную область без пустого хвоста",
+                  session.favoriteIDs == [notes.id] && compact.width > 100 && compact.width < 400 &&
+                  compact == quickBars[.favorites] && compact.minY > search.y)
+        let drop = ImageDrop()
+        drop.includeTiles = true
+        drop.draggingLocation = NSPoint(x: compact.maxX - 7, y: window.contentView!.bounds.height - compact.midY)
+        try drop.send(calendar.url, to: window)
+        await waitForWindow { session.favoriteIDs.contains(calendar.id) }
+        try check("Системный перенос URL программы принимается без запуска",
+                  session.favoriteIDs == [notes.id, calendar.id] && requests.isEmpty)
+        session.preferences.compactHeader = true
+        session.query = "Safari"
+        await settle()
+        try await drag(pointer.frames[.center(safari.id)], to: try point(pointer.frames[.favorites]), capture: "FavoriteSearch")
+        try check("Поиск остаётся после закрепления через компактную шапку",
+                  session.query == "Safari" && session.selection == safari.id && session.favoriteIDs.last == safari.id)
+        session.query = ""
+        session.preferences.showRecents = true
+        await settle()
+        let saved = try store.readLayout()
+        try check("Все закрепления сохраняются отдельно от сетки",
+                  saved.favorites == session.favoriteIDs && saved.contents == original.contents && requests.isEmpty)
+        // The surrounding strip must not swallow a document meant for a pinned app.
+        let document = store.directory.appendingPathComponent("Example.txt")
+        try Data("Example".utf8).write(to: document)
+        let openDocuments = session.openDocuments
+        var delivered = false
+        session.openDocuments = { urls, item, reply in
+            delivered = item.id == notes.id && urls == [document]
+            reply(false) // Keep the fixture open without asking a real app to read the file.
+        }
+        let iconPoint = try point(quickButtons[notes.id])
+        let fileDrop = ImageDrop()
+        fileDrop.includeTiles = true
+        fileDrop.draggingLocation = NSPoint(x: iconPoint.x, y: window.contentView!.bounds.height - iconPoint.y)
+        try fileDrop.send(document, to: window)
+        await waitForWindow { delivered }
+        session.openDocuments = openDocuments
+        try check("Документ попадает только в закреплённую программу и не меняет избранное",
+                  delivered && session.favoriteIDs == saved.favorites && requests.isEmpty)
+        session.notice = nil
+        guard let recent = session.starterIDs.first, let icon = pointer.recentFrames[recent] else {
+            throw Issue("Нет подсказок в панели")
+        }
+        try await click(icon.midX, icon.midY, in: window)
+        try check("Щелчок по подсказке запускает только её и скрывает окно",
+                  requests == [session.apps[recent]!.url] && !window.isVisible)
+        delegate.show()
+        await settle()
+        // A re-shown window can keep the same geometry without a new
+        // onGeometryChange callback. Exercise the live drag hit map directly.
+        try await drag(pointer.recentFrames[recent], to: try point(pointer.frames[.favorites], fraction: 0.06))
+        try check("Перенос из недавних на звезду исключает повтор и не запускает программу",
+                  session.favoriteIDs.last == recent && !session.lastOpenedIDs.contains(recent) && requests.count == 1)
+        try await checkFocusLoss(delegate)
+    }
+
+    private static func checkFocusLoss(_ delegate: AppDelegate) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        let target = focusTarget
+        func peer() -> NSRunningApplication? {
+            NSRunningApplication.runningApplications(withBundleIdentifier: target.bundle)
+                .first { $0.bundleURL?.path == target.url.path && !$0.isTerminated }
+        }
+        guard peer() == nil else { throw Issue("Тестовое приложение уже запущено") }
+        defer { _ = peer()?.terminate() }
+        session.query = target.name
+        await settle()
+        guard let frame = window.pointer.frames[.center(target.id)] else { throw Issue("Нет тестовой программы") }
+        try await click(frame.midX, frame.midY, in: window)
+        await waitForWindow { opened && peer()?.isActive == true }
+        try check("Реальный запуск через Launch Services передаёт фокус и скрывает Apsio",
+                  requests.last == target.url && opened && !window.isVisible && peer()?.isActive == true)
+        guard let other = peer() else { throw Issue("Нет второго приложения") }
+        func show() async throws {
+            delegate.show()
+            await waitForWindow { window.isKeyWindow && NSApp.isActive }
+            try check("Apsio возвращается одним вызовом", window.isVisible && window.isKeyWindow && NSApp.isActive)
+        }
+        func switchAway() async throws {
+            NSApp.yieldActivation(to: other)
+            other.activate()
+            await waitForWindow { !NSApp.isActive && other.isActive }
+            await settle()
+            try check("Фокус действительно перешёл тестовому приложению", !NSApp.isActive && other.isActive)
+        }
+        try await show()
+        session.query = "Safari"
+        try await switchAway()
+        try check("Переключение без запуска скрывает сетку", !window.isVisible && requests.count == 2)
+        try await show()
+        session.toggleSettings()
+        try await switchAway()
+        try check("Настройки остаются открытыми", window.isVisible && session.showingSettings)
+        try await show()
+        session.toggleSettings()
+        session.createFolder()
+        session.draft = "Черновик"
+        try await switchAway()
+        try check("Редактор и черновик не теряются при смене фокуса",
+                  window.isVisible && session.editing != nil && session.draft == "Черновик")
+        try await show()
+        session.cancel()
+    }
+
     private static func checkFeatures(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
         let session = delegate.session!
         let window = delegate.window!
@@ -1908,6 +2088,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--favorites-window") {
+                try await checkFavoriteDrops(delegate, escape: { key(kVK_Escape, "\u{1B}") })
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Favorites window OK")
+                exit(0)
+            }
             if arguments.contains("--trackpad-window") {
                 try await checkTrackpad(delegate, escape: { key(kVK_Escape, "\u{1B}") })
                 try FileManager.default.removeItem(at: store.directory)
@@ -2552,6 +2739,7 @@ enum WindowTests {
 // An isolated pasteboard delivers a local file to the actual SwiftUI drop destination.
 @MainActor
 private final class ImageDrop: NSObject, NSDraggingInfo {
+    var includeTiles = false
     weak var draggingDestinationWindow: NSWindow?
     let draggingPasteboard = NSPasteboard.withUniqueName()
     let draggingSourceOperationMask = NSDragOperation.copy
@@ -2595,8 +2783,8 @@ private final class ImageDrop: NSObject, NSDraggingInfo {
             let candidates = node.subviews.reversed().flatMap(destinations)
             return node.registeredDraggedTypes.isEmpty ? candidates : candidates + [node]
         }
-        // A board shortcut can target an individual tile. File drops belong only to the editor.
-        let targets = destinations(view).filter { kind.rawValue == "local.projectresume.board-shortcut" || $0.bounds.width > 350 }
+        // Editor tests intentionally skip tiles that can also open dropped documents.
+        let targets = destinations(view).filter { includeTiles || kind.rawValue == "local.projectresume.board-shortcut" || $0.bounds.width > 350 }
         for target in targets {
             let accepted = target.draggingEntered(self)
             if accepted.isEmpty {

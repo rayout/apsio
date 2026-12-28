@@ -190,6 +190,16 @@ extension Layout {
         favorites = values.isEmpty ? nil : values
     }
 
+    // Dropping is additive. A repeated drop must never toggle an existing pin.
+    mutating func addFavorites(_ items: [String]) {
+        var values = favorites ?? []
+        var seen = Set(values)
+        for id in items where identifiers[id] != nil && seen.insert(id).inserted {
+            values.append(id)
+        }
+        favorites = values.isEmpty ? nil : values
+    }
+
     mutating func namePage(_ number: Int, _ title: String?) throws {
         guard (0..<1000).contains(number) else { throw Issue(.badLayout) }
         var names = pages ?? [:]

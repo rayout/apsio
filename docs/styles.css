@@ -166,19 +166,15 @@ figcaption { text-align: center; margin: clamp(18px, 1.8vw, 28px) auto 0; positi
 .release h2 { font-size: clamp(31px, 3.2vw, 48px); line-height: 1.08; letter-spacing: -.042em; margin: 14px 0 16px; text-wrap: balance }
 .release .release-copy p { max-width: 46ch; text-wrap: pretty }
 .release .eyebrow { gap: 14px; letter-spacing: .12em }
-.pinch { flex: none; fill: currentColor }
-.pinch rect { fill: #c9f7450b; stroke: #c9f74573 }
-.pinch path { fill: none; stroke: currentColor; stroke-width: 1.6; opacity: .28; stroke-linecap: round }
-.pinch circle:nth-of-type(1) { --move: 12px, -7px }
-.pinch circle:nth-of-type(2) { --move: 3px, 4px }
-.pinch circle:nth-of-type(3) { --move: -2px, 7px }
-.pinch circle:nth-of-type(4) { --move: -11px, 6px }
-@keyframes pinch {
-  0%, 15%, 100% { transform: translate(0, 0) }
-  48%, 68% { transform: translate(var(--move)) }
+.pin-demo { flex: none; fill: currentColor }
+@keyframes pin-app {
+  0%, 12%, 100% { transform: translate(0, 0); opacity: 1 }
+  52%, 78% { transform: translate(-20px, -23px); opacity: 1 }
+  88% { transform: translate(-20px, -23px); opacity: 0 }
+  89% { transform: translate(0, 0); opacity: 0 }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pinch.play circle { animation: pinch 2.4s ease-in-out 2 }
+  .pin-demo.play .pin-tile { animation: pin-app 2.4s ease-in-out 2 }
 }
 .update-card {
   border: 1px solid #c9f7453d; border-radius: 22px; padding: clamp(20px, 2.2vw, 32px);

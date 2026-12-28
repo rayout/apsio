@@ -2,7 +2,7 @@
 
 A native macOS app launcher with a customizable grid, nested folders, keyboard shortcuts and an optional four-finger trackpad gesture.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.0) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.1) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
@@ -11,12 +11,12 @@ A native macOS app launcher with a customizable grid, nested folders, keyboard s
 Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
 1. If Apsio is running, bring its window to the front and press **⌘Q**.
-2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.0/Apsio-0.8.0-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.0/Apsio-0.8.0-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.1/Apsio-0.8.1-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.1/Apsio-0.8.1-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
 3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
 
 ### If macOS can’t verify Apsio
 
-This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.0). **If macOS reports damage or malware, stop and leave the app closed.**
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.1). **If macOS reports damage or malware, stop and leave the app closed.**
 
 1. Try to open Apsio from **Applications**, then dismiss the verification alert.
 2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
@@ -42,11 +42,17 @@ For a mouse button, enable a global shortcut in **Apsio → Settings → General
 
 One press brings up the launcher, another hides it and keeps your draft. If Apsio is minimized or behind another app, the first press brings it forward. To start Apsio from a cold launch, **Open Application → Applications → Apsio.app** also works. Point the action at the installed copy.
 
+The grid hides when you switch to another app and as soon as Apsio sends a launch request. If the launch fails, Apsio restores the search and shows the error. Settings, open dialogs and unfinished editors stay open when you switch away.
+
 Click anywhere on the back arrow or the folder title to go up one level. When you open an editor, you can start typing immediately. Press Esc to cancel.
 
 ### Search and Recents
 
 If you left the keyboard in Russian, try typing **ыфа** to find Safari. In the other direction, **pfv** finds Заметки (Notes). From the second character, Apsio also checks the same keys on the other layout. It keeps your text and keyboard settings intact. A badge shows the matching spelling. Press **Return** to open the result or **⌘Return** to locate it.
+
+Drag an app from the grid, a folder, Recents or Suggestions onto **Favorites**. The entire left side of the bar accepts drops. If the bar is hidden, drag the app to the star that appears over the search field. You can also drop an installed app from Finder onto the visible bar.
+
+Pinning leaves each original icon in place. Select several apps with ⌘-click, drag them together and use ⌘Z to undo the whole drop. Dropping a favorite again keeps it pinned.
 
 On Home, **Favorites** and **Recents** share one bar. Click **+ Add App** on the left, search and press Return to pin the first match without launching it. Once you have a favorite, use **+** beside the icons. The main **Add → Add to Favorites** menu and the context menu on an app work too.
 
@@ -169,9 +175,11 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.8.0-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.8.1-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
+
+Run `./test.sh --favorites-window` for drag targets, cancellation, quick launches and focus changes. It opens a temporary test app to check macOS activation with an isolated layout.
 
 Run `./test.sh --trackpad` for synthetic four-finger gestures. Run `./test.sh --trackpad-window` for the settings, live feedback and show/hide behavior in an isolated window. Its helper consumes generated frames and does not open a real trackpad.
 

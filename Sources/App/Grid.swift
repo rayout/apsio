@@ -7,6 +7,15 @@ private struct TileFrames: PreferenceKey {
     }
 }
 
+// A recent shortcut may also be on the grid. Track its hit area separately
+// so dragging it never rearranges the original application.
+private struct RecentFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 private struct PageAreas: PreferenceKey {
     static let defaultValue: [UUID: PageScrollArea] = [:]
     static func reduce(value: inout [UUID: PageScrollArea], nextValue: () -> [UUID: PageScrollArea]) {
@@ -30,9 +39,18 @@ extension View {
         })
     }
 
+    func recentSource(_ id: String?) -> some View {
+        background(GeometryReader { proxy in
+            if let id {
+                Color.clear.preference(key: RecentFrames.self, value: [id: proxy.frame(in: .named("ApsioGrid"))])
+            }
+        })
+    }
+
     func gridSurface(_ pointer: GridPointer) -> some View {
         coordinateSpace(name: "ApsioGrid")
             .onPreferenceChange(TileFrames.self) { pointer.frames = $0 }
+            .onPreferenceChange(RecentFrames.self) { pointer.recentFrames = $0 }
             .onPreferenceChange(PageAreas.self) { pointer.scrollAreas = $0 }
     }
 }
@@ -41,19 +59,25 @@ extension View {
 @MainActor
 final class GridPointer: ObservableObject {
     var frames: [Destination: CGRect] = [:]
+    var recentFrames: [String: CGRect] = [:]
     var scrollAreas: [UUID: PageScrollArea] = [:]
-    private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags)?
-    @Published private(set) var preview: (id: String, point: CGPoint)?
+    private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags, recent: Bool)?
+    @Published private(set) var preview: (id: String, point: CGPoint, count: Int)?
     var tracking: Bool { press != nil }
 
     func cancel(_ session: Session) {
         press = nil
         if preview != nil { preview = nil }
         if session.hovering != nil { session.hovering = nil }
+        if session.offeringFavorites { session.offeringFavorites = false }
     }
 
     private func target(at point: CGPoint, moving item: String, in session: Session) -> Destination? {
         guard !session.readOnly else { return nil }
+        if frames[.favorites]?.contains(point) == true {
+            return session.offeringFavorites ? .favorites : nil
+        }
+        if press?.recent == true { return nil }
         for (target, frame) in frames where frame.contains(point) {
             switch target {
             case .homeGroup:
@@ -84,24 +108,37 @@ final class GridPointer: ObservableObject {
     func track(_ event: NSEvent, in session: Session, height: CGFloat) -> Bool {
         let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
         if event.type == .leftMouseDown {
-            guard !event.modifierFlags.contains(.control), !session.modal,
-                  !session.onBoard,
-                  let id = session.grid.first(where: { frames[.center($0)]?.contains(p) == true }),
+            guard !event.modifierFlags.contains(.control), !session.modal, !session.onBoard else { return false }
+            if session.atHome && session.preferences.showRecents && !session.readOnly,
+               let id = recentFrames.first(where: { $0.value.contains(p) })?.key,
+               session.lastOpenedIDs.contains(id) || session.starterIDs.contains(id) {
+                press = (id, p, event.modifierFlags, true)
+                return true
+            }
+            guard let id = session.grid.first(where: { frames[.center($0)]?.contains(p) == true }),
                   session.website(id) == nil else { return false }
-            press = (id, p, event.modifierFlags)
+            press = (id, p, event.modifierFlags, false)
             return true
         }
         guard let press, event.type == .leftMouseDragged || event.type == .leftMouseUp else { return false }
         let moved = preview != nil || hypot(p.x - press.origin.x, p.y - press.origin.y) > 5
+        if moved && preview == nil && !session.readOnly {
+            let ids = press.recent ? [press.id] : session.batch(press.id)
+            if session.canAddFavorites(ids) { session.offeringFavorites = true }
+            preview = (press.id, p, ids.count)
+        }
         let destination = moved ? target(at: p, moving: press.id, in: session) : nil
         if event.type == .leftMouseDragged {
-            if moved && !session.readOnly {
-                preview = (press.id, p)
+            if let current = preview {
+                if current.point != p { preview = (press.id, p, current.count) }
                 if session.hovering != destination { session.hovering = destination }
             }
         } else {
             cancel(session)
-            if let destination { session.drop(press.id, on: destination) }
+            if press.recent {
+                if destination == .favorites { session.addFavorites([press.id]) }
+                else if !moved && recentFrames[press.id]?.contains(p) == true { session.activate(press.id) }
+            } else if let destination { session.drop(press.id, on: destination) }
             else if !moved && frames[.center(press.id)]?.contains(p) == true {
                 if press.flags.contains(.command) || press.flags.contains(.shift) {
                     session.mark(press.id, range: press.flags.contains(.shift))
@@ -118,6 +155,8 @@ struct DragPreview: View {
     let session: Session
     var body: some View {
         if let preview = pointer.preview {
+            let pinning = session.hovering == .favorites
+            let side = pinning ? 37 : session.preferences.iconSize
             Group {
                 if let app = session.apps[preview.id] {
                     Image(nsImage: Icons.image(app)).resizable().interpolation(.high)
@@ -127,16 +166,21 @@ struct DragPreview: View {
                                 side: session.preferences.iconSize * 62 / 76)
                 }
             }
-            .frame(width: session.preferences.iconSize, height: session.preferences.iconSize)
+            .frame(width: side, height: side)
             .overlay(alignment: .topTrailing) {
-                if session.batch(preview.id).count > 1 {
-                    Text(String(session.batch(preview.id).count)).font(.headline).foregroundStyle(Theme.base)
+                if preview.count > 1 {
+                    Text(String(preview.count)).font(.headline).foregroundStyle(Theme.base)
                         .padding(6).background(session.tint, in: Circle())
+                } else if pinning {
+                    Image(systemName: "plus.circle.fill").font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.base, session.tint)
+                        .offset(x: 4, y: -3)
                 }
             }
             .opacity(0.90)
             .shadow(color: .black.opacity(0.65), radius: 11, y: 7)
-            .position(preview.point)
+            // Leave the star and the label under the pointer readable.
+            .position(x: preview.point.x, y: preview.point.y + (pinning ? 35 : 0))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

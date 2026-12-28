@@ -473,6 +473,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let window, window.pointer.tracking { window.pointer.cancel(session) }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        // A menu or a file panel can take key status inside Apsio. Only dismiss
+        // the launcher when another app actually takes over. A real launch
+        // already orders it out at dispatch, before Launch Services replies.
+        guard let window, window.isVisible, !session.modal else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !NSApp.isActive, !NSApp.isHidden, !self.requestedFocus,
+                  self.window.isVisible, !self.window.isMiniaturized, !self.session.modal,
+                  self.window.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+            self.session.hide()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         AppDates.flush()
         CatalogCache.flush()

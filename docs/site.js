@@ -5,14 +5,14 @@ const zoom = document.querySelector('#zoom');
 const viewer = document.querySelector('#viewer');
 const full = document.querySelector('#full');
 
-const pinch = document.querySelector('.pinch');
-if (pinch && 'IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+const pinDemo = document.querySelector('.pin-demo');
+if (pinDemo && 'IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
   const observer = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;
-    pinch.classList.add('play');
+    pinDemo.classList.add('play');
     observer.disconnect();
   }, { threshold: .8 });
-  observer.observe(pinch);
+  observer.observe(pinDemo);
 }
 
 function plainClick(event) {

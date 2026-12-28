@@ -39,9 +39,24 @@ if [[ "${1:-}" == "--board-window" ]]; then
     grep -q '^Boards restored OK$' "$log" || { cat "$err" >&2; exit 1; }
     exit 0
 fi
+if [[ "${1:-}" == "--favorites-window" ]]; then
+    target=.build/ApsioFocusTarget.app
+    mkdir -p "$target/Contents/MacOS"
+    "${compiler[@]}" Tests/FocusTarget.swift -o "$target/Contents/MacOS/ApsioFocusTarget"
+    cat > "$target/Contents/Info.plist" <<'PLIST'
+<plist version="1.0"><dict>
+    <key>CFBundleIdentifier</key><string>local.projectresume.tests.focus-target</string>
+    <key>CFBundleExecutable</key><string>ApsioFocusTarget</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSUIElement</key><true/>
+</dict></plist>
+PLIST
+    codesign --force --sign - --timestamp=none "$target"
+fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window)
         case "$1" in
+            --favorites-window) flag=favorites-window; name=favorites-window; marker="Favorites window" ;;
             --trackpad-window) flag=trackpad-window; name=trackpad-window; marker="Trackpad window" ;;
             --updates-window) flag=updates-window; name=updates-window; marker="Updates window" ;;
             --features-window) flag=features-window; name=features-window; marker="Features window" ;;

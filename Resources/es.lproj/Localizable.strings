@@ -198,6 +198,7 @@
 "favorite" = "Añadir a favoritos";
 "unfavorite" = "Quitar de favoritos";
 "favorites" = "Favoritos";
+"favoriteDragHint" = "Arrastra una app aquí para añadirla a Favoritos";
 "recents" = "Recientes";
 "showRecents" = "Mostrar apps recientes";
 "recentsHint" = "En Inicio, las cuatro últimas apps abiertas desde Apsio van reemplazando las sugerencias. Se excluyen las favoritas y las de uso poco frecuente.";

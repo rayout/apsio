@@ -103,7 +103,71 @@ extension CoreTests {
         cold.load(catalog)
         try check("При удалении запущенной копии подмена запрещена", !cold.lastOpenedIDs.contains(notes.id))
         try quickStripTests(in: directory.appendingPathComponent("quick-strip"))
+        try favoriteDropTests(in: directory.appendingPathComponent("favorite-drops"), apps: catalog)
         try await diskTests(in: directory.appendingPathComponent("disks"), apps: catalog)
+    }
+
+    private static func favoriteDropTests(in directory: URL, apps: [Installed]) throws {
+        let store = Store(directory: directory)
+        var launches = 0
+        let s = Session(store: store, catalog: apps) { _, done in launches += 1; done(true) }
+        let grid = s.items
+        let a = grid[0], b = grid[1], c = grid[2]
+        let initial = s.layout
+        s.drop(a, on: .favorites)
+        try check("Перенос в избранное копирует ссылку, сохраняя исходные места",
+                  s.favoriteIDs == [a] && s.layout.contents == initial.contents && s.items == grid)
+        s.drop(a, on: .favorites)
+        try check("Повторный перенос не снимает закрепление", s.favoriteIDs == [a])
+        s.history(redo: false)
+        try check("Повторный перенос не создал лишний шаг отмены", s.layout == initial && !s.canUndo)
+        s.history(redo: true)
+        for id in [c, a, b] { s.mark(id) }
+        s.drop(c, on: .favorites)
+        try check("Добавляется вся подборка в порядке сетки без дублей",
+                  s.favoriteIDs == [a, b, c] && s.marked.isEmpty && s.layout.contents == initial.contents)
+        let restored = Session(store: store, catalog: apps.reversed()) { _, _ in }
+        try check("Порядок избранного сохранён при перезапуске", restored.favoriteIDs == [a, b, c])
+        s.history(redo: false)
+        try check("Подборка отменяется целиком", s.favoriteIDs == [a])
+        s.begin(.create(parent: Layout.home, items: [b]))
+        s.draft = "Test"
+        s.submit()
+        guard let folder = s.parent(of: b), folder != Layout.home else { throw Issue("Нет папки") }
+        s.drop(folder, on: .favorites)
+        s.drop("app:/missing.app", on: .favorites)
+        try check("Папки и отсутствующие приложения не закрепляются", s.favoriteIDs == [a])
+        s.go(folder)
+        s.drop(b, on: .favorites)
+        try check("Закрепление из папки не вынимает приложение",
+                  s.favoriteIDs == [a, b] && s.parent(of: b) == folder && s.group == folder)
+        s.preferences.desktop.locked = true
+        s.drop(c, on: .favorites)
+        try check("Блокировка защищает от обоих видов переноса",
+                  !s.addFavoriteApplications([s.apps[c]!.url]) && s.favoriteIDs == [a, b])
+        s.preferences.desktop.locked = false
+        s.go(Session.all)
+        s.query = s.label(c)
+        let query = s.query
+        let selected = s.selection
+        s.drop(c, on: .favorites)
+        try check("Закрепление из поиска сохраняет запрос и выбор",
+                  s.query == query && selected == c && s.selection == c && s.favoriteIDs == [a, b, c])
+        s.go(Layout.home)
+        s.preferences.popularityDays = 7
+        s.drop(grid[3], on: .favorites)
+        try check("Сортировка по частоте не мешает закрепить приложение",
+                  s.favoriteIDs.last == grid[3] && s.homeSorted)
+        let file = URL(fileURLWithPath: "/tmp/example.txt")
+        let unknown = URL(fileURLWithPath: "/tmp/missing.app")
+        let known = s.apps[grid[4]]!.url
+        try check("Смешанный набор файлов и неизвестная программа не изменяют избранное",
+                  !s.addFavoriteApplications([known, file]) && !s.addFavoriteApplications([known, unknown]) &&
+                  !s.addFavoriteApplications([URL(string: "https://example.org/Mail.app")!]) && s.favoriteIDs.count == 4)
+        try check("Одна и та же ссылка из Finder закрепляется один раз",
+                  s.addFavoriteApplications([known, known]) && s.favoriteIDs.count == 5 && s.favoriteIDs.last == grid[4])
+        try check("Перенос не создаёт запусков или статистику",
+                  launches == 0 && s.lastOpenedIDs.isEmpty && grid.allSatisfy { s.launchCount($0) == 0 })
     }
 
     private static func quickStripTests(in directory: URL) throws {

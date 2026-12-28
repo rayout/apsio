@@ -19,8 +19,8 @@
   <meta property="og:url" content="https://rayout.github.io/apsio/">
   <meta name="twitter:card" content="summary_large_image">
   <script src="language.js"></script>
-  <link rel="stylesheet" href="styles.css?v=080">
-  <script defer src="site.js?v=080"></script>
+  <link rel="stylesheet" href="styles.css?v=081">
+  <script defer src="site.js?v=081"></script>
 </head>
 <body id="top">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -64,7 +64,7 @@
           Watch demo <span>0:40</span>
         </a>
       </div>
-      <p class="version">v0.8.0 <span>·</span> macOS 14+ <span>·</span> <a href="#whats-new">What’s new <span aria-hidden="true">↓</span></a></p>
+      <p class="version">v0.8.1 <span>·</span> macOS 14+ <span>·</span> <a href="#whats-new">What’s new <span aria-hidden="true">↓</span></a></p>
     </div>
     <figure class="tour" aria-label="Explore Apsio screenshots">
       <div class="orbit" aria-hidden="true">
@@ -90,26 +90,29 @@
   <section id="whats-new" class="release pair wrap" aria-labelledby="release-title">
     <div class="release-copy">
       <p class="eyebrow">
-        <svg class="pinch" aria-hidden="true" viewBox="0 0 64 44" width="64" height="44">
-          <rect x="1" y="1" width="62" height="42" rx="9"/>
-          <path d="M14 33 26 26M25 14 28 18M38 10 36 17M50 16 39 22"/>
-          <circle cx="14" cy="33" r="4.3"/><circle cx="25" cy="14" r="3.3"/>
-          <circle cx="38" cy="10" r="3.3"/><circle cx="50" cy="16" r="3.3"/>
+        <svg class="pin-demo" aria-hidden="true" viewBox="0 0 64 44" width="64" height="44">
+          <rect x="1" y="1" width="62" height="22" rx="7" fill="#c9f74512" stroke="#c9f74585"/>
+          <path d="m13 5 2 4.5 5 .6-3.7 3.4 1 4.9-4.3-2.5-4.3 2.5 1-4.9L6 10l5-.6Z"/>
+          <rect x="24" y="5" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-dasharray="2 2"/>
+          <g class="pin-tile">
+            <rect x="44" y="28" width="14" height="14" rx="4"/>
+            <path d="m51 35 4 9 2.2-3.6L61 39Z" fill="#17181a" stroke="currentColor" stroke-linejoin="round"/>
+          </g>
         </svg>
-        New in 0.8.0 · Beta
+        New in 0.8.1
       </p>
-      <h2 id="release-title">Pinch to open Apsio.</h2>
-      <p>Bring your thumb and three fingers together on the trackpad to open the grid. Pinch again to hide it, or choose Spread to close it with the opposite gesture.</p>
+      <h2 id="release-title">Drag to Favorites.</h2>
+      <p>Drag an app from the grid or Recents onto the Favorites bar. The original icon stays in place.</p>
     </div>
     <div class="update-card">
       <div class="update-heading">
-        <h3><svg class="icon" aria-hidden="true"><use href="#star"/></svg>Try it in Settings</h3>
-        <a class="text-link" href="https://github.com/rayout/apsio/releases/tag/v0.8.0" aria-label="Full release notes on GitHub">GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+        <h3><svg class="icon" aria-hidden="true"><use href="#star"/></svg>Quick tips</h3>
+        <a class="text-link" href="https://github.com/rayout/apsio/releases/tag/v0.8.1" aria-label="Full release notes on GitHub">GitHub <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
       </div>
       <ul>
-        <li>Go to General → Trackpad gestures → Configure.</li>
-        <li>Turn on “Pinch to open Apsio” and try it right there. The panel stays open to confirm the gesture.</li>
-        <li>Click Done. Now you can open the grid from any app while Apsio is running.</li>
+        <li>If the bar is hidden, drop the app on the star that appears over Search.</li>
+        <li>⌘-click several apps to pin them in one drag. Press ⌘Z to undo.</li>
+        <li>The grid hides when you launch an app or switch away. Settings and editors stay open.</li>
       </ul>
     </div>
   </section>
@@ -131,12 +134,12 @@
   <section class="wrap" id="get">
     <div class="install pair">
       <div>
-        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Version 0.8.0</p>
+        <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> Version 0.8.1</p>
         <h2>Get Apsio</h2>
         <p>For macOS Sonoma 14 or later.<br>Universal build for Apple silicon and Intel.</p>
         <div class="downloads">
-          <a class="cta" href="https://github.com/rayout/apsio/releases/download/v0.8.0/Apsio-0.8.0-universal.dmg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> Download DMG</a>
-          <a class="text-link" href="https://github.com/rayout/apsio/releases/download/v0.8.0/Apsio-0.8.0-universal.zip">Download ZIP <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
+          <a class="cta" href="https://github.com/rayout/apsio/releases/download/v0.8.1/Apsio-0.8.1-universal.dmg"><svg class="icon" aria-hidden="true"><use href="#down"/></svg> Download DMG</a>
+          <a class="text-link" href="https://github.com/rayout/apsio/releases/download/v0.8.1/Apsio-0.8.1-universal.zip">Download ZIP <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
         </div>
         <div class="setup">
           <h3>Install on your Mac</h3>
@@ -151,7 +154,7 @@
       <section class="steps" id="first-launch" aria-labelledby="verification-title">
         <p class="eyebrow"><svg class="icon" aria-hidden="true"><use href="#star"/></svg> First launch</p>
         <h3 id="verification-title">If macOS can’t verify Apsio</h3>
-        <p>This build is ad hoc signed and hasn’t been notarized by Apple. Continue only if you downloaded Apsio from the <a href="https://github.com/rayout/apsio/releases/tag/v0.8.0">official release</a> and trust this copy.</p>
+        <p>This build is ad hoc signed and hasn’t been notarized by Apple. Continue only if you downloaded Apsio from the <a href="https://github.com/rayout/apsio/releases/tag/v0.8.1">official release</a> and trust this copy.</p>
         <p class="caution">If macOS reports damage or malware, <strong>do not open the app.</strong></p>
         <ol role="list">
           <li>Try to open Apsio from <strong>Applications</strong>. Dismiss the verification alert.</li>
@@ -179,7 +182,7 @@
       </details>
       <details>
         <summary>How do Favorites and Recents work?</summary>
-        <p>Click + beside Favorites, search for an app and press Return to pin it. Recents shows the last four apps you opened through Apsio, newest first. Suggestions fill any free spots and don’t count as launches. Turn off Show recent apps in Settings → Grid to hide both Recents and Suggestions.</p>
+        <p>Drag an app onto Favorites, or click + beside Favorites, search for the app and press Return. Recents shows the last four apps you opened through Apsio, newest first. Suggestions fill any free spots and don’t count as launches. Turn off Show recent apps in Settings → Grid to hide both Recents and Suggestions.</p>
       </details>
       <details>
         <summary>Can I check free space on a drive?</summary>
@@ -203,6 +206,7 @@
       </details>
       <details id="trackpad">
         <summary>Will the pinch open both Apsio and Apps?</summary>
+        <p>To try the gesture, go to Settings → General → Trackpad gestures → Configure. Turn on “Pinch to open Apsio” and bring your thumb and three fingers together.</p>
         <p>Trackpad gestures are off by default. On macOS 27.x starting with 27.2, Apsio can temporarily turn off the Apps pinch and restore your setting when you disable gestures or quit. If you see a manual setup prompt, check Trackpad → More Gestures in System Settings. Some versions link Apps to Show Desktop. Apsio processes touches on your Mac without saving them.</p>
       </details>
       <details>
@@ -242,7 +246,7 @@
 <footer class="wrap">
   <a class="brand" href="#top" aria-label="Apsio home"><img src="assets/apsio.png" width="50" height="50" alt="">Apsio</a>
   <nav aria-label="Footer">
-    <a href="https://github.com/rayout/apsio/releases/tag/v0.8.0">Release notes <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+    <a href="https://github.com/rayout/apsio/releases/tag/v0.8.1">Release notes <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
     <a href="https://github.com/rayout/apsio/issues">Report an issue <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
   </nav>
 </footer>

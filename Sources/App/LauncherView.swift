@@ -17,8 +17,7 @@ struct LauncherView: View {
                 if !session.searching && (session.rareSection || session.group == Session.recent) {
                     SmartBar(session: session).frame(height: 40)
                 }
-                if !session.searching && !session.onBoard &&
-                    (!session.favoriteIDs.isEmpty || (session.atHome && session.preferences.showRecents)) {
+                if session.showsQuickStrip {
                     QuickStrip(session: session).frame(height: 46)
                 }
                 Color.clear.frame(height: 9)
@@ -172,6 +171,24 @@ struct LauncherView: View {
             .frame(width: compact ? 286 : 320, height: compact ? 32 : 36)
             .background(Theme.input, in: Capsule())
             .overlay(Capsule().strokeBorder(searching ? session.tint.opacity(0.55) : Theme.line).allowsHitTesting(false))
+            .overlay {
+                // Keep the drop area measurable even for a fast drag. Covering the
+                // search field temporarily leaves the grid and search focus intact.
+                if !session.showsQuickStrip && !session.onBoard {
+                    Color.clear
+                        .overlay {
+                            if session.offeringFavorites {
+                                Label(session.t(.favorite), systemImage: "star.fill")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(session.tint)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(Theme.input, in: Capsule())
+                            }
+                        }
+                        .modifier(FavoriteDropZone(session: session, compact: true))
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .padding(.top, 5)
     }
@@ -478,6 +495,7 @@ struct LauncherView: View {
 
     private func hint(for selection: String?) -> String {
         switch session.hovering {
+        case .favorites: return session.t(.favorite)
         case .slot: return session.t(.moveSlot)
         case .center(let id): return session.layout.titles[id] == nil ? session.t(.createFolder) : session.t(.moveToFolder, session.label(id))
         case .before, .after: return session.t(.moveHere)
@@ -591,6 +609,36 @@ private struct PageMenu: View {
     }
 }
 
+private struct FavoriteDropZone: ViewModifier {
+    @ObservedObject var session: Session
+    var compact = false
+    @ViewState private var fileHover = false
+
+    func body(content: Content) -> some View {
+        let active = session.hovering == .favorites || fileHover
+        let shape = RoundedRectangle(cornerRadius: compact ? 18 : 15, style: .continuous)
+        let target = content
+            .gridTarget(.favorites)
+            .overlay {
+                if !session.readOnly && (active || session.offeringFavorites) {
+                    shape.fill(session.tint.opacity(active ? 0.19 : 0.05))
+                        .overlay(shape.strokeBorder(session.tint.opacity(active ? 0.95 : 0.5),
+                                                    style: StrokeStyle(lineWidth: active ? 2 : 1,
+                                                                       dash: active ? [] : [5, 4])))
+                        .allowsHitTesting(false)
+                }
+            }
+        if compact || session.readOnly {
+            target
+        } else {
+            target.contentShape(Rectangle())
+                .dropDestination(for: URL.self) { urls, _ in
+                    session.addFavoriteApplications(urls)
+                } isTargeted: { fileHover = $0 }
+        }
+    }
+}
+
 private struct QuickStrip: View {
     @ObservedObject var session: Session
     private let iconSide: CGFloat = 37
@@ -605,6 +653,7 @@ private struct QuickStrip: View {
             HStack(spacing: 0) {
                 favorites(width: leftWidth)
                     .frame(width: paired ? leftWidth : nil, alignment: .leading)
+                    .modifier(FavoriteDropZone(session: session))
                     .modifier(StripBounds(section: .favorites))
                 if paired {
                     Rectangle().fill(Theme.surface.opacity(0.17)).frame(width: 1, height: 26)
@@ -625,7 +674,7 @@ private struct QuickStrip: View {
         }
         .font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
         .accessibilityElement(children: .ignore).accessibilityLabel(session.t(title))
-        .help(session.t(title == .favorites ? .favorites : .recentsHint))
+        .help(session.t(title == .favorites ? .favoriteDragHint : .recentsHint))
     }
 
     private func favorites(width: CGFloat) -> some View {
@@ -711,7 +760,13 @@ private struct QuickStrip: View {
                     Button(session.t(pinned ? .unfavorite : .favorite)) { session.pin(id) }
                 }
             }
-            .dropDestination(for: URL.self) { urls, _ in session.documents(urls, to: id) }
+            .dropDestination(for: URL.self) { urls, _ in
+                if pinned && urls.contains(where: { $0.pathExtension.lowercased() == "app" }) {
+                    return session.addFavoriteApplications(urls)
+                }
+                return session.documents(urls, to: id)
+            }
+            .recentSource(pinned ? nil : id)
             #if WINDOW_TESTS
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.quickButtons[id] = $0 }
             #endif
