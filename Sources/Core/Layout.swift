@@ -18,6 +18,9 @@ struct Layout: Codable, Equatable {
     private(set) var version = 1
     private(set) var favorites: [String]?
     private(set) var pages: [Int: String]?
+    // Row captions are independent of app IDs and slots, including on restore.
+    // An absolute row can move to another page when the grid height changes.
+    private(set) var rowTitles: [String: [Int: String]]?
     private(set) var styles: [String: FolderStyle]?
     private(set) var customUtilitiesTitle: Bool?
     private(set) var contents: [String: [String]] = [home: [], rare: []]
@@ -93,6 +96,11 @@ struct Layout: Codable, Equatable {
               (styles ?? [:]).allSatisfy({ titles[$0.key] != nil && $0.value.valid }),
               (pages ?? [:]).allSatisfy({ (0..<1000).contains($0.key) && !$0.value.isEmpty && $0.value.count <= 50 })
         else { throw error }
+        for (group, captions) in rowTitles ?? [:] {
+            guard contents[group] != nil, captions.allSatisfy({ row, name in
+                Self.validDivider(row, name)
+            }) else { throw error }
+        }
         var pending = Array(roots), seen = Set<String>(), gaps = 0
         while let node = pending.popLast() {
             guard seen.insert(node).inserted else { throw error }
@@ -175,6 +183,8 @@ struct Layout: Codable, Equatable {
         contents.removeValue(forKey: folder)
         titles.removeValue(forKey: folder)
         styles?.removeValue(forKey: folder)
+        rowTitles?.removeValue(forKey: folder)
+        if rowTitles?.isEmpty == true { rowTitles = nil }
     }
 }
 
@@ -200,6 +210,15 @@ extension Layout {
         favorites = values.isEmpty ? nil : values
     }
 
+    // Both anchors are stable IDs. A missing app keeps its pin even while hidden.
+    mutating func moveFavorite(_ id: String, relativeTo anchor: String, after: Bool) {
+        guard id != anchor, var list = favorites, let source = list.firstIndex(of: id) else { return }
+        list.remove(at: source)
+        guard let index = list.firstIndex(of: anchor) else { return }
+        list.insert(id, at: index + (after ? 1 : 0))
+        favorites = list
+    }
+
     mutating func namePage(_ number: Int, _ title: String?) throws {
         guard (0..<1000).contains(number) else { throw Issue(.badLayout) }
         var names = pages ?? [:]
@@ -211,6 +230,32 @@ extension Layout {
             names.removeValue(forKey: number)
         }
         pages = names.isEmpty ? nil : names
+    }
+
+    private static func validDivider(_ row: Int, _ name: String) -> Bool {
+        (0..<60_000).contains(row) && !name.isEmpty && name.count <= 50 &&
+            name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
+            name.rangeOfCharacter(from: .newlines) == nil
+    }
+
+    mutating func setDivider(_ title: String?, in group: String, above row: Int, replacing source: Int? = nil) throws {
+        guard contents[group] != nil, (0..<60_000).contains(row) else { throw Issue(.badLayout) }
+        var all = rowTitles ?? [:]
+        var captions = all[group] ?? [:]
+        if let title {
+            let name = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(50))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.validDivider(row, name) else { throw Issue(.dividerNeedsName) }
+            if let source, source != row {
+                guard captions[row] == nil else { throw Issue(.badLayout) }
+                captions[source] = nil
+            }
+            captions[row] = name
+        } else {
+            captions[row] = nil
+        }
+        all[group] = captions.isEmpty ? nil : captions
+        rowTitles = all.isEmpty ? nil : all
     }
 
     mutating func decorate(_ id: String, _ style: FolderStyle) throws {

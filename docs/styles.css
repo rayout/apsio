@@ -166,33 +166,13 @@ figcaption { text-align: center; margin: clamp(18px, 1.8vw, 28px) auto 0; positi
 .release h2 { font-size: clamp(31px, 3.2vw, 48px); line-height: 1.08; letter-spacing: -.042em; margin: 14px 0 16px; text-wrap: balance }
 .release .release-copy p { max-width: 46ch; text-wrap: pretty }
 .release .eyebrow { gap: 14px; letter-spacing: .12em }
-.pin-demo { flex: none; fill: currentColor }
-@keyframes pin-app {
-  0%, 12%, 100% { transform: translate(0, 0); opacity: 1 }
-  52%, 78% { transform: translate(-20px, -23px); opacity: 1 }
-  88% { transform: translate(-20px, -23px); opacity: 0 }
-  89% { transform: translate(0, 0); opacity: 0 }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .pin-demo.play .pin-tile { animation: pin-app 2.4s ease-in-out 2 }
-}
-.update-card {
-  border: 1px solid #c9f7453d; border-radius: 22px; padding: clamp(20px, 2.2vw, 32px);
-  background: linear-gradient(120deg, #c9f74513, #c9f74503), #1c1d21;
-}
-.update-heading, .update-heading h3 { display: flex; align-items: center; gap: 10px }
-.update-heading { justify-content: space-between; flex-wrap: wrap }
-.update-heading h3 { font-size: clamp(1.02rem, 1.55vw, 1.3rem) }
-.update-heading .icon { color: var(--lime) }
-.update-heading .text-link {
-  color: var(--lime); min-height: 38px; padding-inline: 13px;
-  font-size: .9rem; border-radius: 10px; background: #c9f74518;
-}
-.update-heading .text-link:hover { background: #c9f74526 }
-.update-card ul { padding-left: 1.2em; margin: 16px 0 0; line-height: 1.48 }
-.update-card li { padding-left: .3em; text-wrap: pretty }
-.update-card li + li { margin-top: 9px }
-.update-card li::marker { color: var(--lime) }
+.release .release-copy p:not(.eyebrow) + p { margin-top: .75em; color: var(--muted) }
+.release .text-link { color: var(--lime); min-height: 44px; margin-top: 9px }
+.release .text-link:hover { text-decoration: underline; text-underline-offset: .25em }
+.agenda { width: 100%; min-width: 0; max-width: 640px; justify-self: center }
+.agenda span { bottom: 8px; right: 8px }
+.agenda img { aspect-ratio: 1138 / 632 }
+#full.agenda-shot { width: min(94vw, 149vh, 1138px) }
 h2 { font-size: clamp(42px, 4.65vw, 72px); line-height: 1.04; margin: 20px 0 }
 h3 { font-weight: 580; letter-spacing: -.025em; font-size: 1.35rem }
 .pair p { max-width: 39ch }
@@ -370,12 +350,6 @@ body:has(dialog[open]) { overflow: hidden }
   kbd { min-width: 28px; padding: 2px 7px }
   footer { padding-block: 23px 34px; flex-direction: column; gap: 14px }
   footer nav { gap: 25px }
-}
-@media (max-width: 380px) {
-  .update-card { padding: 18px 15px }
-  .update-heading { gap: 5px }
-  .update-heading h3 { gap: 6px; font-size: .96rem }
-  .update-heading .text-link { gap: 4px; padding-inline: 8px; font-size: .82rem }
 }
 @media (max-height: 540px) {
   #cinema {

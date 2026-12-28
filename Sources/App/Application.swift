@@ -39,6 +39,16 @@ final class LauncherWindow: NSWindow {
             return true
         }
         guard !session.modal else { return false }
+        // Logitech and other mouse utilities can send the browser shortcuts
+        // instead of the two physical side buttons. Keep text editing native.
+        if mods == .command, !pointer.tracking,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            switch code {
+            case kVK_ANSI_LeftBracket, kVK_LeftArrow: return session.navigateFolder(forward: false)
+            case kVK_ANSI_RightBracket, kVK_RightArrow: return session.navigateFolder(forward: true)
+            default: break
+            }
+        }
         if mods == .command && code == kVK_ANSI_5 && session.preferences.showBoards {
             session.go(Session.boards)
             return true
@@ -64,6 +74,11 @@ final class LauncherWindow: NSWindow {
         guard event.window === self, NSApp.modalWindow == nil, attachedSheet == nil
         else { return super.sendEvent(event) }
         if consumeShortcut(event) { return }
+        // AppKit numbers the middle button 2, then Back and Forward 3 and 4.
+        // Handle the down event only, scoped to this window.
+        if event.type == .otherMouseDown, !pointer.tracking,
+           event.buttonNumber == 3 || event.buttonNumber == 4,
+           session.navigateFolder(forward: event.buttonNumber == 4) { return }
         if session.showingSettings {
             if event.type == .keyDown && Int(event.keyCode) == kVK_Escape {
                 if !event.isARepeat {
@@ -272,6 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.delegate = self
         applyIconMode(preferences.desktop.icons)
         session.hide = { [weak self] in
+            self?.session.dismissCalendar.send()
             self?.window.orderOut(nil)
             self?.content.scheduleTrim()
         }
@@ -307,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         #if !WINDOW_TESTS
         session.openDocuments = { urls, item, done in SystemActions.launch(urls, using: item, completion: done) }
         session.openWebsite = { NSWorkspace.shared.open($0) }
+        session.openFolder = { NSWorkspace.shared.open($0) }
         #endif
         content = LauncherContent(window: window, session: session, pointer: window.pointer, updates: updates)
         if appsGesture.pendingRestore { session.appsGestureStatus = appsGesture.release() }
@@ -360,12 +377,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) { session.preferences.fullscreen = false }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { session.preferences.fullscreen = true }
     func windowWillClose(_ notification: Notification) {
+        session.dismissCalendar.send()
         window.pointer.cancel(session)
         if session.showingSettings { session.toggleSettings() }
         content.scheduleTrim()
     }
 
-    func applicationDidHide(_ notification: Notification) { content?.scheduleTrim() }
+    func windowWillMiniaturize(_ notification: Notification) { session.dismissCalendar.send() }
+    func applicationDidHide(_ notification: Notification) {
+        session?.dismissCalendar.send()
+        content?.scheduleTrim()
+    }
     func applicationWillUnhide(_ notification: Notification) { content?.prepare() }
     func windowDidBecomeKey(_ notification: Notification) { content?.prepare() }
 
@@ -393,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private var launcherFocused: Bool {
-        window.isVisible && window.isKeyWindow && !window.isMiniaturized &&
+        window.isVisible && (window.isKeyWindow || session.presentingCalendar) && !window.isMiniaturized &&
             NSApp.isActive && !NSApp.isHidden && window.isOnActiveSpace
     }
 

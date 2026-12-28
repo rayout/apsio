@@ -9,6 +9,7 @@ struct FolderEditor: View {
     @ViewState private var dropTarget = false
 
     private var page: Bool { if case .namePage = action { return true }; return false }
+    private var divider: Bool { if case .divider = action { return true }; return false }
     private var styling: Bool {
         switch action {
         case .create, .rename: return true
@@ -19,6 +20,7 @@ struct FolderEditor: View {
     private var title: Phrase {
         switch action {
         case .namePage: return .pageName
+        case .divider: return .rowDivider
         case .create: return .newFolder
         case .rename: return .renameFolder
         case .dissolve: return .confirmDissolve
@@ -28,7 +30,7 @@ struct FolderEditor: View {
     private var button: Phrase {
         switch action {
         case .create: return .create
-        case .rename, .namePage: return .save
+        case .rename, .namePage, .divider: return .save
         case .dissolve: return .dissolve
         }
     }
@@ -45,7 +47,8 @@ struct FolderEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 if !styling {
-                    Image(systemName: page ? "rectangle.stack" : "folder").foregroundStyle(session.tint)
+                    Image(systemName: divider ? "rectangle.split.1x2" : (page ? "rectangle.stack" : "folder"))
+                        .foregroundStyle(session.tint)
                 }
                 Text(session.t(title))
             }
@@ -58,6 +61,15 @@ struct FolderEditor: View {
                 iconEditor
             } else {
                 nameField
+                if case .divider(let group, let origin) = action {
+                    Picker(session.t(.rowDivider), selection: $session.dividerRow) {
+                        ForEach(Array(session.dividerRows), id: \.self) { row in
+                            Text(rowLabel(row)).tag(row)
+                                .disabled(row != origin && session.layout.rowTitles?[group]?[row] != nil)
+                        }
+                    }
+                    .labelsHidden().frame(maxWidth: .infinity).controlSize(.large)
+                }
             }
             if let message = session.notice {
                 Text(session.t(message.key, message.context))
@@ -74,8 +86,16 @@ struct FolderEditor: View {
         .overlay(RoundedRectangle(cornerRadius: 21).stroke(Theme.line).allowsHitTesting(false))
     }
 
+    private func rowLabel(_ row: Int) -> String {
+        let local = row % session.rows
+        let position = session.t(.dividerRow, String(local + 1))
+        let cells = session.grid.dropFirst(local * session.columns).prefix(session.columns)
+        guard let id = cells.first(where: { !Layout.isGap($0) }) else { return position }
+        return position + "  ·  " + session.label(id)
+    }
+
     private var nameField: some View {
-        TextField(session.t(page ? .pageName : .folderName), text: $session.draft)
+        TextField(session.t(divider ? .dividerName : (page ? .pageName : .folderName)), text: $session.draft)
             .textFieldStyle(.plain)
             .font(.system(size: 15))
             .focused($focused)
@@ -296,6 +316,13 @@ struct FolderEditor: View {
 
     private var controls: some View {
         HStack(spacing: 10) {
+            if case .divider(let group, let origin) = action, session.layout.rowTitles?[group]?[origin] != nil {
+                Button { session.removeDivider(origin) } label: {
+                    Image(systemName: "trash").frame(width: 32, height: 32)
+                }
+                .buttonStyle(Press()).help(session.t(.removeDivider))
+                .accessibilityLabel(session.t(.removeDivider))
+            }
             if styling && !session.decoration.isAutomatic {
                 Button { session.selectIcon() } label: {
                     Label(session.t(.automaticIcon), systemImage: "square.grid.2x2")

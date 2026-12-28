@@ -5,16 +5,6 @@ const zoom = document.querySelector('#zoom');
 const viewer = document.querySelector('#viewer');
 const full = document.querySelector('#full');
 
-const pinDemo = document.querySelector('.pin-demo');
-if (pinDemo && 'IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
-  const observer = new IntersectionObserver(([entry]) => {
-    if (!entry.isIntersecting) return;
-    pinDemo.classList.add('play');
-    observer.disconnect();
-  }, { threshold: .8 });
-  observer.observe(pinDemo);
-}
-
 function plainClick(event) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
@@ -50,13 +40,19 @@ for (const [index, link] of views.entries()) {
   });
 }
 
-zoom.addEventListener('click', event => {
-  if (!plainClick(event) || !viewer.showModal) return;
-  event.preventDefault();
-  full.src = shot.src;
-  full.alt = shot.alt;
-  viewer.showModal();
-});
+for (const link of document.querySelectorAll('a.window')) {
+  link.addEventListener('click', event => {
+    if (!plainClick(event) || !viewer.showModal) return;
+    event.preventDefault();
+    const image = link.querySelector('img');
+    full.classList.toggle('agenda-shot', link.classList.contains('agenda'));
+    full.width = image.getAttribute('width');
+    full.height = image.getAttribute('height');
+    full.src = image.src;
+    full.alt = image.alt;
+    viewer.showModal();
+  });
+}
 viewer.addEventListener('click', event => {
   if (event.target === viewer) viewer.close();
 });

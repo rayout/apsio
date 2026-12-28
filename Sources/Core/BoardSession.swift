@@ -439,9 +439,25 @@ extension Session {
         }
     }
 
+    func setCompactWidgets(_ value: Bool, on page: UUID) {
+        guard atHome || onBoard, !modal, canEditSurface, surfacePage?.id == page,
+              surfacePage?.widgets.isEmpty == false else { return }
+        changeBoard { book, index in book.pages[index].compactWidgets = value ? true : nil }
+    }
+
     func chooseDisk(_ id: String?, on page: UUID) {
         guard surfacePage?.id == page, surfacePage?.widgets.contains(.disks) == true else { return }
         changeBoard { book, index in book.pages[index].preferredDisk = id }
+    }
+
+    func chooseFolder(_ url: URL, at slot: Int, on page: UUID) {
+        guard !modal, canEditSurface, surfacePage?.id == page, surfacePage?.widgets.contains(.folders) == true else { return }
+        changeBoard { book, index in try book.pages[index].setFolder(url, at: slot) }
+    }
+
+    func resetFolders(on page: UUID) {
+        guard !modal, canEditSurface, surfacePage?.id == page, surfacePage?.widgets.contains(.folders) == true else { return }
+        changeBoard { book, index in book.pages[index].resetFolders() }
     }
 
     func nudgeBoard(_ step: Int, group: UUID? = nil, widget: BoardWidget? = nil) {

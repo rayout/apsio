@@ -102,7 +102,9 @@ struct BoardGroup: Codable, Equatable, Identifiable {
 }
 
 enum BoardWidget: String, Codable, CaseIterable {
-    case clock, week, note, disks
+    // The full calendar keeps the original week identifier so existing
+    // pages show it in place and remain readable by earlier releases.
+    case clock, week, note, disks, folders
 
     var title: Phrase {
         switch self {
@@ -110,6 +112,7 @@ enum BoardWidget: String, Codable, CaseIterable {
         case .week: return .boardWeek
         case .note: return .boardNote
         case .disks: return .boardDisks
+        case .folders: return .folderWidget
         }
     }
 }
@@ -123,11 +126,18 @@ struct BoardPage: Codable, Equatable, Identifiable {
     // Apsio. Extras use a separate optional position, never a new required key.
     private var widgetKeys: [String] = []
     private var diskPosition: Int?
+    private var folderPosition: Int?
+    // Absent on existing pages. Size is a per-page choice shared by all cards.
+    var compactWidgets: Bool?
+    var usesCompactWidgets: Bool { compactWidgets == true }
     var preferredDisk: String?
+    // Keep absolute paths private to the page. Unset slots follow the current
+    // user's standard directories. No filesystem reads during page rendering.
+    private(set) var folderPaths: [String?]?
     var note = ""
     var groups = [BoardGroup()]
     private enum CodingKeys: String, CodingKey {
-        case id, name, widgetKeys = "widgets", diskPosition, preferredDisk, note, groups
+        case id, name, widgetKeys = "widgets", diskPosition, preferredDisk, folderPosition, folderPaths, note, groups, compactWidgets
     }
 
     init(id: UUID = UUID(), name: String? = nil, widgets: [BoardWidget] = [.clock, .week, .note]) {
@@ -140,21 +150,54 @@ struct BoardPage: Codable, Equatable, Identifiable {
         get {
             var list = widgetKeys.compactMap(BoardWidget.init(rawValue:))
             if let diskPosition { list.insert(.disks, at: min(max(0, diskPosition), list.count)) }
+            if let folderPosition { list.insert(.folders, at: min(max(0, folderPosition), list.count)) }
             return list
         }
         set {
-            diskPosition = newValue.firstIndex(of: .disks)
+            folderPosition = newValue.firstIndex(of: .folders)
+            let legacy = newValue.filter { $0 != .folders }
+            diskPosition = legacy.firstIndex(of: .disks)
             // Round-trip unknown identifiers without showing empty cards or losing other widgets.
             let unknown = widgetKeys.enumerated().filter { BoardWidget(rawValue: $0.element) == nil }
-            widgetKeys = newValue.filter { $0 != .disks }.map(\.rawValue)
+            widgetKeys = legacy.filter { $0 != .disks }.map(\.rawValue)
             for (index, key) in unknown { widgetKeys.insert(key, at: min(index, widgetKeys.count)) }
         }
     }
 
+    static let standardFolders = [URL.downloadsDirectory, URL.desktopDirectory, URL.documentsDirectory]
+
+    var folderURLs: [URL] {
+        Self.standardFolders.enumerated().map { index, fallback in
+            guard let paths = folderPaths, paths.indices.contains(index), let path = paths[index] else { return fallback }
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+    }
+
+    private static func validPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.hasPrefix("//") && path.utf8.count <= 4096 &&
+        !path.utf8.contains(0) && !path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." })
+    }
+
+    mutating func setFolder(_ url: URL, at index: Int) throws {
+        guard Self.standardFolders.indices.contains(index), url.isFileURL,
+              url.host == nil || url.host == "" || url.host == "localhost",
+              Self.validPath(url.path) else { throw Issue(.missingFolder) }
+        let paths = folderURLs.map(\.path)
+        if paths[index] == url.path { return }
+        guard !paths.contains(url.path) else { throw Issue(.duplicateFolder) }
+        var saved = folderPaths ?? Array(repeating: nil, count: paths.count)
+        saved[index] = Self.standardFolders[index].path == url.path ? nil : url.path
+        folderPaths = saved.allSatisfy { $0 == nil } ? nil : saved
+    }
+
+    mutating func resetFolders() { folderPaths = nil }
+
     var validWidgets: Bool {
+        (folderPaths.map { $0.count == Self.standardFolders.count && $0.compactMap { $0 }.allSatisfy(Self.validPath) } ?? true) &&
         widgetKeys.count <= 64 && widgetKeys.allSatisfy { !$0.isEmpty && $0.utf8.count <= 128 } &&
         Set(widgetKeys).count == widgetKeys.count && Set(widgets).count == widgets.count &&
         (diskPosition.map { (0...widgetKeys.count).contains($0) } ?? true) &&
+        (folderPosition.map { (0...(widgetKeys.count + (diskPosition == nil ? 0 : 1))).contains($0) } ?? true) &&
         (preferredDisk.map { !$0.isEmpty && $0.utf8.count <= 256 } ?? true)
     }
 

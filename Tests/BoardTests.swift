@@ -290,11 +290,17 @@ struct BoardTests {
         s.toggleWidget(.note)
         s.nudgeBoard(-1, widget: .note)
         try check("Порядок виджетов меняется независимо от значков", s.currentBoard?.widgets == [.clock, .note, .week])
+        s.setCompactWidgets(true, on: initial.id)
+        try check("Размер виджетов доски не меняет порядок и текст", s.currentBoard?.usesCompactWidgets == true &&
+                  s.currentBoard?.widgets == [.clock, .note, .week] && s.currentBoard?.note.contains("Тест") == true)
         s.editBoard(.page)
         s.boardDraft?.name = "Studio"
         s.saveBoardEditor()
         let page = s.currentBoard!
         try check("Новая страница без копий чужих виджетов и заметок", s.boardNumber == 1 && page.name == "Studio" && page.note.isEmpty && page.widgets.isEmpty)
+        s.setCompactWidgets(false, on: initial.id)
+        try check("Размер хранится отдельно на каждой доске", !page.usesCompactWidgets &&
+                  s.boardState?.book.pages.first?.usesCompactWidgets == true)
         s.toggleStartBoard()
         s.showPage(0)
         s.reset()

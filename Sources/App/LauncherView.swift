@@ -12,25 +12,25 @@ struct LauncherView: View {
         ZStack {
             NightSky().opacity(session.preferences.desktop.opacity)
             VStack(spacing: 0) {
-                toolbar.frame(height: compact ? 64 : 71)
+                toolbar.frame(height: compact ? 54 : 71)
                 if !compact { navigation.frame(height: 51) }
                 if !session.searching && (session.rareSection || session.group == Session.recent) {
                     SmartBar(session: session).frame(height: 40)
                 }
                 if session.showsQuickStrip {
-                    QuickStrip(session: session).frame(height: 46)
+                    QuickStrip(session: session).frame(height: compact ? 42 : 46)
                 }
-                Color.clear.frame(height: 9)
+                Color.clear.frame(height: compact ? 5 : 9)
                 if session.onBoard {
                     BoardView(session: session)
-                    BoardFooter(session: session).frame(height: 55)
+                    BoardFooter(session: session).frame(height: compact ? 42 : 55)
                 } else {
                     if session.hasHomeContent, let home = session.homePage {
                         HomeGrid(session: session, cursor: session.cursor, page: home, pointer: sessionPointer)
                     } else {
                         ApplicationGrid(session: session)
                     }
-                    footer.frame(height: 55)
+                    footer.frame(height: compact ? 42 : 55)
                 }
             }
             .padding(.horizontal, 32)
@@ -130,6 +130,7 @@ struct LauncherView: View {
                     Button(session.t(.redoLayout)) { session.history(redo: true) }.disabled(!session.canRedo)
                     Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)
                     if !session.onBoard {
+                        if !session.atHome { DividerCommand(session: session) }
                         if session.canArrange && session.items.contains(where: Layout.isGap) {
                             Button(session.t(.compact)) { session.pack() }
                         }
@@ -190,7 +191,7 @@ struct LauncherView: View {
                 }
             }
         }
-        .padding(.top, 5)
+        .padding(.top, compact ? 1 : 5)
     }
 
     private var unreadRelease: Release? {
@@ -496,6 +497,8 @@ struct LauncherView: View {
     private func hint(for selection: String?) -> String {
         switch session.hovering {
         case .favorites: return session.t(.favorite)
+        case .moveFavorite: return session.t(.moveHere)
+        case .removeFavorite: return session.t(.unfavorite)
         case .slot: return session.t(.moveSlot)
         case .center(let id): return session.layout.titles[id] == nil ? session.t(.createFolder) : session.t(.moveToFolder, session.label(id))
         case .before, .after: return session.t(.moveHere)
@@ -641,6 +644,7 @@ private struct FavoriteDropZone: ViewModifier {
 
 private struct QuickStrip: View {
     @ObservedObject var session: Session
+    @ViewState private var showOrder = false
     private let iconSide: CGFloat = 37
     private let spacing: CGFloat = 6
 
@@ -692,12 +696,17 @@ private struct QuickStrip: View {
                     ForEach(ids.dropFirst(limit), id: \.self) { id in
                         Button(session.label(id)) { session.activate(id) }
                     }
+                    if !session.readOnly {
+                        Divider()
+                        Button(session.t(.orderFavorites)) { showOrder = true }
+                    }
                 }.fixedSize()
+                .popover(isPresented: $showOrder) { FavoriteOrder(session: session) }
             }
             addFavorite(expanded: ids.isEmpty)
         }
         .padding(.horizontal, 14)
-        .frame(height: 46)
+        .frame(maxHeight: .infinity)
     }
 
     private func addFavorite(expanded: Bool) -> some View {
@@ -743,7 +752,7 @@ private struct QuickStrip: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 46)
+        .frame(maxHeight: .infinity)
     }
 
     @ViewBuilder private func shortcut(_ id: String, pinned: Bool, suggested: Bool = false) -> some View {
@@ -753,10 +762,30 @@ private struct QuickStrip: View {
                 Image(nsImage: Icons.image(app)).resizable()
                     .padding(suggested ? 2 : 0).frame(width: iconSide, height: iconSide)
             }
-            .buttonStyle(Press()).help(label).accessibilityLabel(label)
+            .buttonStyle(Press())
+            .help(pinned && !session.readOnly ? label + " · " + session.t(.pinMoveHint) : label)
+            .accessibilityLabel(label)
+            .opacity(pinned && session.movingFavorite == id ? 0.30 : 1)
+            .overlay {
+                if pinned, case .moveFavorite(let anchor, let after) = session.hovering, anchor == id {
+                    Capsule().fill(session.tint).frame(width: 3, height: 31)
+                        .offset(x: (after ? 1 : -1) * (iconSide + spacing) / 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .contextMenu {
                 Button(session.t(.locate)) { session.locate(id) }
                 if !session.readOnly {
+                    if pinned, let index = session.favoriteIDs.firstIndex(of: id) {
+                        if index > 0 {
+                            let left = session.favoriteIDs[index - 1]
+                            Button(session.t(.shiftLeft)) { session.drop(id, on: .moveFavorite(anchor: left, after: false)) }
+                        }
+                        if index + 1 < session.favoriteIDs.count {
+                            let right = session.favoriteIDs[index + 1]
+                            Button(session.t(.shiftRight)) { session.drop(id, on: .moveFavorite(anchor: right, after: true)) }
+                        }
+                    }
                     Button(session.t(pinned ? .unfavorite : .favorite)) { session.pin(id) }
                 }
             }
@@ -766,11 +795,48 @@ private struct QuickStrip: View {
                 }
                 return session.documents(urls, to: id)
             }
-            .recentSource(pinned ? nil : id)
+            .shortcutSource(id)
             #if WINDOW_TESTS
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.quickButtons[id] = $0 }
             #endif
         }
+    }
+}
+
+// The overflow menu remains a one-click launcher. Its order editor also gives
+// pins beyond the visible strip a way back to the front.
+private struct FavoriteOrder: View {
+    @ObservedObject var session: Session
+
+    var body: some View {
+        let ids = session.favoriteIDs
+        VStack(alignment: .leading, spacing: 6) {
+            Label(session.t(.favorites), systemImage: "star.fill").font(.headline)
+                .padding([.top, .horizontal], 14)
+            List {
+                ForEach(ids, id: \.self) { id in
+                    if let app = session.apps[id] {
+                        HStack(spacing: 9) {
+                            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                            Image(nsImage: Icons.image(app)).resizable().frame(width: 28, height: 28)
+                            Text(app.name).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Button { session.drop(id, on: .removeFavorite) } label: {
+                                Image(systemName: "minus.circle")
+                            }.buttonStyle(.borderless).help(session.t(.unfavorite))
+                                .accessibilityLabel(session.t(.unfavorite))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                }
+                .onMove { from, to in
+                    guard ids == session.favoriteIDs, from.count == 1, let index = from.first,
+                          ids.indices.contains(index), (0...ids.count).contains(to), to != index, to != index + 1 else { return }
+                    let after = to > index
+                    session.drop(ids[index], on: .moveFavorite(anchor: ids[after ? to - 1 : to], after: after))
+                }
+            }.listStyle(.plain)
+        }.frame(width: 292, height: 330)
     }
 }
 

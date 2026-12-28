@@ -11,7 +11,7 @@ if [[ $# == 0 || "${1:-}" == "--trackpad" || "${1:-}" == "--window" ]]; then
 fi
 run_core_tests() {
     cp -R Resources/*.lproj .build/
-    "${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests,LauncherFeatures,StartupTests}.swift -o .build/CoreTests
+    "${compiler[@]}" Sources/Core/*.swift Tests/{CoreTests,FolderTests,PerformanceTests,LauncherFeatures,StartupTests,AgendaTests}.swift -o .build/CoreTests
     .build/CoreTests "$@"
 }
 if [[ "${1:-}" == "--features" ]]; then run_core_tests --features; exit 0; fi
@@ -54,9 +54,10 @@ PLIST
     codesign --force --sign - --timestamp=none "$target"
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window)
         case "$1" in
             --favorites-window) flag=favorites-window; name=favorites-window; marker="Favorites window" ;;
+            --calendar-window) flag=calendar-window; name=calendar-window; marker="Calendar window" ;;
             --trackpad-window) flag=trackpad-window; name=trackpad-window; marker="Trackpad window" ;;
             --updates-window) flag=updates-window; name=updates-window; marker="Updates window" ;;
             --features-window) flag=features-window; name=features-window; marker="Features window" ;;

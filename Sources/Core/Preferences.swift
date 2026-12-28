@@ -150,6 +150,7 @@ struct Preferences: Equatable {
     var showLabels = true
     var showRecents = true
     var compactHeader = false
+    var showCalendarEvents = false
     var showBoards = false
     var hideHomeExtras = false
     var automaticUpdateChecks = false
@@ -183,6 +184,7 @@ struct Preferences: Equatable {
         if Self.sizes.contains(size) { iconSize = size }
         fullscreen = defaults.bool(forKey: "fullscreen")
         compactHeader = defaults.bool(forKey: "compactHeader")
+        showCalendarEvents = defaults.bool(forKey: "showCalendarEvents")
         showBoards = defaults.bool(forKey: "showBoards")
         hideHomeExtras = defaults.bool(forKey: "hideHomeExtras")
         automaticUpdateChecks = defaults.bool(forKey: "automaticUpdateChecks")
@@ -208,6 +210,7 @@ struct Preferences: Equatable {
         defaults.set(showLabels, forKey: "showLabels")
         defaults.set(showRecents, forKey: "showRecents")
         defaults.set(compactHeader, forKey: "compactHeader")
+        defaults.set(showCalendarEvents, forKey: "showCalendarEvents")
         defaults.set(showBoards, forKey: "showBoards")
         defaults.set(hideHomeExtras, forKey: "hideHomeExtras")
         defaults.set(automaticUpdateChecks, forKey: "automaticUpdateChecks")
@@ -242,6 +245,8 @@ enum Phrase: String, CaseIterable {
     case opacity, fullscreen, lockLayout, lockedHint, recent, recentHint
     case suggestions, manualRare, suggestionsHint, noSuggestions, rareEmptyHint, noRecent, timeRange, days, lastUsed, addedDate
     case favorite, unfavorite, favorites, favoriteDragHint, selectedCount, clearMarks, select
+    case pinMoveHint, orderFavorites
+    case folderWidget, quickDownloads, quickDesktop, quickDocuments, changeFolder, resetFolders, missingFolder, duplicateFolder
     case recents, showRecents, recentsHint, recentsEmpty, starterApp
     case locate, pageName, addPage, renamePage, clearName, emptyPage
     case needsPageName, insertGap, removeGap, compact, moveSlot, styleFolder
@@ -272,6 +277,13 @@ enum Phrase: String, CaseIterable {
     case boardGroupName, boardRenameGroup, boardAddSite, boardEditSite, boardAddApp, boardChooseApp
     case boardTo, boardAddress, boardSiteName, boardNameHint, boardIcon, boardIconHint
     case boardResetIcon, boardIconError, boardWidgets, boardClock, boardWeek, boardNote
+    case previousMonth, nextMonth, openCalendar
+    case calendarEvents, calendarConnect, calendarShowEvents, calendarDescription, calendarPermission
+    case calendarAllowed, calendarDenied, calendarRestricted, calendarOpenSettings, calendarAccessFailed
+    case agendaLoading, agendaEmpty, agendaFailed, agendaRetry, agendaAllDay, agendaUntitled
+    case agendaCurrent, agendaFrom, agendaUntil, agendaCount
+    case compactWidgets, showMonth, rowDivider, addDivider, editDivider, removeDivider
+    case dividerName, dividerRow, dividerNeedsName
     case boardDisks, diskAutomatic, diskFree, diskOf, diskCapacityUnknown, diskOpen, diskUnavailable
     case diskEject, diskConfirm, diskEjectInfo, diskEjectFailed, diskOpenFailed, diskLoading
     case boardEmptyNote, boardNoteLimit, boardHideWidget, boardAppleWidgets, boardRemove, boardDelete

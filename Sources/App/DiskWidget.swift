@@ -5,6 +5,7 @@ struct DiskWidget: View {
     @ObservedObject var session: Session
     let page: BoardPage
     let compact: Bool
+    private var small: Bool { page.usesCompactWidgets }
     @ViewState private var volumes: [DiskVolume]?
     @ViewState private var revision = 0
     @ViewState private var working = false
@@ -32,8 +33,9 @@ struct DiskWidget: View {
     }
 
     var body: some View {
-        let layout = compact ? AnyLayout(HStackLayout(spacing: 20)) :
-                               AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
+        let horizontal = compact && !small
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 20)) :
+                                  AnyLayout(VStackLayout(alignment: .leading, spacing: small ? 0 : 9))
         let disk = selected
         layout {
             HStack(spacing: 5) {
@@ -47,12 +49,14 @@ struct DiskWidget: View {
                     .help(session.t(.diskEject)).accessibilityLabel(session.t(.diskEject))
                 }
             }
-            .frame(maxWidth: compact ? 250 : .infinity, alignment: .leading)
-            if compact { Rectangle().fill(Theme.line).frame(width: 1, height: 38) }
+            .frame(maxWidth: horizontal ? 250 : .infinity, alignment: .leading)
+            if horizontal { Rectangle().fill(Theme.line).frame(width: 1, height: 38) }
             if let disk {
-                Button { reveal(disk) } label: { reading(disk) }
+                Button { reveal(disk) } label: {
+                    if small { summary(disk) } else { reading(disk) }
+                }
                     .buttonStyle(Press(radius: 9))
-                    .help(session.t(.diskOpen, disk.name))
+                    .help(session.t(.diskOpen, disk.name) + (small ? "\n" + capacityText(disk) : ""))
                     .accessibilityLabel(session.t(.diskOpen, disk.name))
                     .accessibilityValue(capacityText(disk))
             } else {
@@ -60,15 +64,15 @@ struct DiskWidget: View {
                     Label(session.t(volumes == nil ? .diskLoading : .diskUnavailable),
                           systemImage: volumes == nil ? "ellipsis" : "arrow.clockwise")
                         .font(.system(size: 13)).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                        .lineLimit(1).frame(maxWidth: .infinity, minHeight: small ? 24 : 40, alignment: .leading)
                 }
                 .buttonStyle(Press()).help(session.t(.refresh))
             }
         }
-        .padding(.horizontal, 15)
+        .padding(.horizontal, small ? 12 : 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: small ? 15 : 19, style: .continuous)
             shape.fill(Theme.surface.opacity(0.055))
                 .overlay(shape.fill(RadialGradient(colors: [session.tint.opacity(0.12), .clear],
                                                     center: .topTrailing, startRadius: 0, endRadius: 166)))
@@ -111,7 +115,7 @@ struct DiskWidget: View {
         } label: {
             Label(disk?.name ?? session.t(.boardDisks),
                   systemImage: disk?.external == true ? "externaldrive.fill" : "internaldrive.fill")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: small ? 13 : 14, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle)
         }
         .menuStyle(.borderlessButton).menuIndicator(.visible)
@@ -126,6 +130,27 @@ struct DiskWidget: View {
             if id == page.preferredDisk { Label(title, systemImage: "checkmark") }
             else { Text(verbatim: title) }
         }
+    }
+
+    private func summary(_ disk: DiskVolume) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let fraction = disk.fractionFree, let free = disk.available {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(session.t(.diskFree)).foregroundStyle(Theme.muted)
+                    Text(bytes(free)).fontWeight(.semibold).monospacedDigit().layoutPriority(1)
+                }
+                GeometryReader { proxy in
+                    Capsule().fill(Theme.surface.opacity(0.15))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(session.tint).frame(width: proxy.size.width * fraction)
+                        }
+                }.frame(height: 3)
+            } else {
+                Text(session.t(.diskCapacityUnknown))
+            }
+        }
+        .font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+        .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
     }
 
     @ViewBuilder private func reading(_ disk: DiskVolume) -> some View {

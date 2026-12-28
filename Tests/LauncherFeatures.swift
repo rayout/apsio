@@ -104,7 +104,232 @@ extension CoreTests {
         try check("При удалении запущенной копии подмена запрещена", !cold.lastOpenedIDs.contains(notes.id))
         try quickStripTests(in: directory.appendingPathComponent("quick-strip"))
         try favoriteDropTests(in: directory.appendingPathComponent("favorite-drops"), apps: catalog)
+        try folderWidgetTests(in: directory.appendingPathComponent("folder-widget"), apps: catalog)
+        try rowDividerTests(in: directory.appendingPathComponent("row-dividers"),
+                            apps: (0..<51).map { app("Example \($0)") })
+        try calendarMonthTests()
+        try await agendaTests()
+        try folderNavigationTests(in: directory.appendingPathComponent("folder-navigation"))
         try await diskTests(in: directory.appendingPathComponent("disks"), apps: catalog)
+    }
+
+    private static func rowDividerTests(in directory: URL, apps: [Installed]) throws {
+        let store = Store(directory: directory)
+        var prefs = Preferences()
+        prefs.desktop.rows = 3
+        prefs.desktop.columns = 8
+        let s = Session(store: store, catalog: apps, preferences: prefs) { _, _ in }
+        let original = s.layout, grid = s.grid
+        try check("Ряды для подписи отражают заполнение сетки", s.dividerRows == 0..<3 && s.pageCount == 3)
+        s.editDivider(above: 1)
+        s.draft = "   "
+        s.submit()
+        try check("Пустая подпись не меняет сетку и оставляет редактор", s.editing != nil &&
+                  s.notice?.key == .dividerNeedsName && s.layout == original)
+        s.draft = "  Игры  "
+        s.submit()
+        try check("Разделитель не занимает ячейку и не переставляет программы", s.editing == nil &&
+                  s.pageDividers == [1: "Игры"] && s.layout.contents == original.contents &&
+                  s.pageCount == 3 && s.grid == grid)
+        s.editDivider()
+        s.draft = "Работа"
+        s.submit()
+        s.editDivider(above: 1)
+        try check("Ранее заданная подпись подставляется при редактировании",
+                  s.draft == "Игры" && s.dividerRow == 1 && s.pageDividers[0] == "Работа")
+        s.dividerRow = 0
+        s.submit()
+        try check("Нельзя случайно затереть другой разделитель", s.editing != nil &&
+                  s.pageDividers == [0: "Работа", 1: "Игры"])
+        s.dividerRow = 2
+        s.draft = "Отдых"
+        s.submit()
+        try check("Переименование и перенос изменяют одну подпись", s.pageDividers == [0: "Работа", 2: "Отдых"])
+        s.removeDivider(2)
+        try check("Убирается только выбранная подпись", s.pageDividers == [0: "Работа"] && s.grid == grid)
+        s.history(redo: false)
+        try check("Отмена возвращает разделитель", s.pageDividers[2] == "Отдых")
+        s.history(redo: true)
+        try check("Повтор убирает разделитель", s.pageDividers[2] == nil)
+        s.query = "Example"
+        s.editDivider(above: 0)
+        s.removeDivider(0)
+        try check("Поиск не показывает и не редактирует разделители", s.pageDividers.isEmpty && !s.modal)
+        s.query = ""
+        s.preferences.popularityDays = 7
+        s.editDivider()
+        s.removeDivider(0)
+        try check("Сортировка скрывает разделители до возврата в ручной режим", s.pageDividers.isEmpty && !s.modal)
+        s.preferences.popularityDays = 0
+        s.preferences.desktop.locked = true
+        s.editDivider(above: 1)
+        s.removeDivider(0)
+        try check("Блокировка оставляет подписи на экране и запрещает правки", !s.modal && s.pageDividers == [0: "Работа"])
+        s.preferences.desktop.locked = false
+        s.showPage(2)
+        s.editDivider(above: 1)
+        try check("На последней странице можно подписать только занятую строку",
+                  s.pageDividers.isEmpty && !s.modal && s.dividerRows == 6..<7)
+        s.editDivider(above: 0)
+        s.draft = "Разное"
+        s.submit()
+        let cold = Session(store: store, catalog: apps, preferences: prefs) { _, _ in }
+        try check("После перезапуска на первой странице только её подпись", cold.pageDividers == [0: "Работа"])
+        cold.showPage(2)
+        try check("Разделитель на последней странице не потерян", cold.pageDividers == [0: "Разное"])
+        let restored = try Layout.restoring(s.layout.backup(), apps: apps)
+        try check("Экспорт и восстановление сохраняют подписи и все приложения", restored == s.layout)
+        cold.preferences.desktop.rows = 4
+        cold.showPage(1)
+        try check("При изменении высоты сетки подпись остаётся над тем же рядом", cold.pageDividers == [2: "Разное"])
+        s.showPage(0)
+        s.begin(.create(parent: Layout.home, items: Array(grid.prefix(3))))
+        s.draft = "Папка"
+        s.submit()
+        guard let folder = s.selection else { throw Issue("Нет созданной папки") }
+        s.go(folder)
+        s.editDivider(above: 0)
+        s.draft = "Мои игры"
+        s.submit()
+        try check("Папка хранит отдельные подписи", s.pageDividers == [0: "Мои игры"] &&
+                  s.layout.rowTitles?[Layout.home]?[0] == "Работа")
+        s.begin(.dissolve(folder))
+        s.submit()
+        try s.layout.validate()
+        try check("Роспуск папки удаляет только её подписи", s.layout.rowTitles?[folder] == nil &&
+                  s.layout.rowTitles?[Layout.home]?[0] == "Работа")
+        var sample = original
+        try sample.setDivider(String(repeating: "A", count: 51), in: Layout.home, above: 1)
+        try check("Подпись ограничена 50 символами", sample.rowTitles?[Layout.home]?[1]?.count == 50)
+        try sample.setDivider(nil, in: Layout.home, above: 1)
+        try check("Удаление последней подписи восстанавливает исходное состояние", sample == original)
+        for (group, row, name) in [("unknown", 0, "x"), (Layout.home, -1, "x"), (Layout.home, 0, "a\nb")] {
+            var invalid = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as! [String: Any]
+            invalid["rowTitles"] = [group: [String(row): name]]
+            let data = try JSONSerialization.data(withJSONObject: invalid)
+            try check("Проверка отклоняет неверную подпись в импортированной раскладке",
+                      (try? Layout.restoring(data, apps: apps)) == nil)
+        }
+    }
+
+    private static func calendarMonthTests() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2
+        calendar.timeZone = TimeZone(identifier: "Europe/Zurich")!
+        func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
+        }
+        let today = date(2024, 3, 31)
+        func grid(_ value: Date, language: String = "ru") throws -> CalendarMonth {
+            guard let month = CalendarMonth(containing: value, today: today,
+                                            locale: Locale(identifier: language), calendar: calendar) else {
+                throw Issue("Не построен месяц")
+            }
+            return month
+        }
+        let march = try grid(today)
+        try check("31 марта выделено один раз и стоит в воскресенье",
+                  march.title == "Март 2024" && march.weekdays.first?.lowercased() == "пн" &&
+                  march.days.filter(\.today).map(\.number) == [31] && march.days.last?.today == true)
+        let february = try grid(march.shifted(by: -1)!)
+        try check("Шаг от 31 числа не пропускает високосный февраль",
+                  february.days.filter(\.inMonth).count == 29 && february.days.allSatisfy { !$0.today } &&
+                  february.shifted(by: 1) == march.start)
+        let april = try grid(march.shifted(by: 1)!, language: "en")
+        try check("После смены времени и языка остаётся верный первый день недели",
+                  april.title == "April 2024" && april.weekdays.first == "Mon" &&
+                  april.days.first?.number == 1 && april.shifted(by: -1) == march.start)
+        let january = try grid(date(2027, 1, 1))
+        let december = try grid(january.shifted(by: -1)!)
+        try check("Стрелки работают через границу года", december.title == "Декабрь 2026" &&
+                  december.shifted(by: 1) == january.start && january.days.first?.number == 28)
+        try check("Показываются месяцы из четырёх, пяти и шести недель",
+                  try grid(date(2021, 2, 1)).rows == 4 && december.rows == 5 && grid(date(2026, 8, 1)).rows == 6)
+        calendar.firstWeekday = 1
+        let sunday = try grid(today, language: "de")
+        try check("Воскресенье первым учитывается независимо от языка Apsio",
+                  sunday.weekdays.first == "So" && sunday.days[35].today && sunday.days.last?.number == 6)
+        var valid = true
+        for first in 1...7 {
+            calendar.firstWeekday = first
+            for offset in -24...24 {
+                let value = try grid(march.shifted(by: offset)!, language: "es")
+                let visible = value.days.filter(\.inMonth)
+                let length = calendar.range(of: .day, in: .month, for: value.start)!.count
+                let leading = (calendar.component(.weekday, from: value.start) - first + 7) % 7
+                valid = valid && visible.map(\.number) == Array(1...length) &&
+                    value.days.firstIndex(where: \.inMonth) == leading && value.days.count % 7 == 0 &&
+                    value.days.filter(\.today).count == (offset == 0 ? 1 : 0)
+            }
+        }
+        try check("343 сочетания месяца и начала недели без пустых или повторных дат", valid)
+    }
+
+    private static func folderNavigationTests(in directory: URL) throws {
+        let store = Store(directory: directory)
+        let apps = (0..<102).map { n in
+            Installed(url: URL(fileURLWithPath: "/Applications/Sample\(n).app"),
+                      bundle: "mock.sample\(n)", name: "Sample \(n)")
+        }
+        var layout = Layout.initial(apps)
+        let top = layout.contents[Layout.home]!
+        let outer = try layout.create("Tools", in: Layout.home, items: Array(top.suffix(68)))
+        let inner = try layout.create("Media", in: outer, items: Array(top.suffix(34)))
+        let other = try layout.create("Other", in: Layout.home)
+        try store.save(layout)
+        var opened = 0, hidden = 0
+        let s = Session(store: store, catalog: apps) { _, _ in opened += 1 }
+        s.hide = { hidden += 1 }
+        try check("Боковые кнопки на Главной не закрывают окно",
+                  !s.navigateFolder(forward: false) && !s.navigateFolder(forward: true) && hidden == 0)
+        s.showPage(1)
+        s.activate(outer)
+        s.showPage(1)
+        s.activate(inner)
+        s.showPage(1)
+        s.navigate(1)
+        let selected = s.selection
+        try check("Для проверки выбрана вторая страница вложенной папки",
+                  s.group == inner && s.page == 1 && selected != nil)
+        s.back()
+        try check("Заголовок папки и Esc сохраняют путь вперёд",
+                  s.group == outer && s.selection == inner && s.page == 1)
+        try check("Назад возвращает на нужную страницу родительской папки",
+                  s.navigateFolder(forward: false) && s.atHome && s.page == 1 && s.selection == outer)
+        try check("Два нажатия вперёд возвращают обе страницы и выделение",
+                  s.navigateFolder(forward: true) && s.group == outer && s.page == 1 && s.selection == inner &&
+                  s.navigateFolder(forward: true) && s.group == inner && s.page == 1 && s.selection == selected &&
+                  !s.navigateFolder(forward: true))
+        s.query = "Sample"
+        try check("Ввод поискового запроса защищён", !s.navigateFolder(forward: false) && s.query == "Sample")
+        s.query = ""
+        s.createFolder()
+        s.draft = "Media tools"
+        try check("Редактор не прерывается", !s.navigateFolder(forward: false) && s.draft == "Media tools")
+        s.cancel()
+        s.toggleSettings()
+        try check("Настройки не закрываются", !s.navigateFolder(forward: false) && s.showingSettings)
+        s.toggleSettings()
+        s.preferences.desktop.locked = true
+        try check("Переходы доступны при блокировке раскладки",
+                  s.navigateFolder(forward: false) && s.navigateFolder(forward: true) && s.group == inner)
+        s.preferences.desktop.locked = false
+        s.back()
+        s.back()
+        s.activate(other)
+        try check("Переход в другую папку сбрасывает оставшуюся историю",
+                  !s.navigateFolder(forward: true) && s.group == other)
+        s.back()
+        s.reset()
+        try check("Новый показ начинается без старой истории",
+                  !s.navigateFolder(forward: true) && s.atHome && !s.canUndo && !s.canRedo)
+        try check("Навигация ничего не запустила, не скрыла, не поменяла раскладку",
+                  opened == 0 && hidden == 0 && (try store.readLayout()) == layout)
+        s.activate(outer)
+        s.back()
+        s.move(outer, into: other)
+        try check("Перенесённая папка не открывается по устаревшему пути",
+                  !s.navigateFolder(forward: true) && s.atHome && s.parent(of: outer) == other)
     }
 
     private static func favoriteDropTests(in directory: URL, apps: [Installed]) throws {
@@ -128,6 +353,18 @@ extension CoreTests {
                   s.favoriteIDs == [a, b, c] && s.marked.isEmpty && s.layout.contents == initial.contents)
         let restored = Session(store: store, catalog: apps.reversed()) { _, _ in }
         try check("Порядок избранного сохранён при перезапуске", restored.favoriteIDs == [a, b, c])
+        s.drop(a, on: .moveFavorite(anchor: c, after: true))
+        try check("Первое избранное переходит в конец, сетка остаётся на месте",
+                  s.favoriteIDs == [b, c, a] && s.layout.contents == initial.contents && s.lastOpenedIDs.isEmpty)
+        s.drop(a, on: .moveFavorite(anchor: b, after: false))
+        try check("Перенос обратно в начало сохраняется на диске",
+                  s.favoriteIDs == [a, b, c] && (try store.readLayout()).favorites == [a, b, c])
+        s.drop(c, on: .moveFavorite(anchor: "absent", after: false))
+        s.drop(c, on: .moveFavorite(anchor: c, after: true))
+        s.history(redo: false)
+        try check("Отмена пропускает недействительные переносы", s.favoriteIDs == [b, c, a])
+        s.history(redo: false)
+        try check("Одна отмена на каждый перенос", s.favoriteIDs == [a, b, c])
         s.history(redo: false)
         try check("Подборка отменяется целиком", s.favoriteIDs == [a])
         s.begin(.create(parent: Layout.home, items: [b]))
@@ -143,9 +380,21 @@ extension CoreTests {
                   s.favoriteIDs == [a, b] && s.parent(of: b) == folder && s.group == folder)
         s.preferences.desktop.locked = true
         s.drop(c, on: .favorites)
+        s.drop(b, on: .moveFavorite(anchor: a, after: false))
+        s.drop(a, on: .removeFavorite)
         try check("Блокировка защищает от обоих видов переноса",
                   !s.addFavoriteApplications([s.apps[c]!.url]) && s.favoriteIDs == [a, b])
         s.preferences.desktop.locked = false
+        let nested = s.layout.contents
+        s.drop(b, on: .removeFavorite)
+        s.drop(b, on: .removeFavorite)
+        try check("Снятие закрепления не меняет папку и не повторяется",
+                  s.favoriteIDs == [a] && s.group == folder && s.layout.contents == nested && s.parent(of: b) == folder)
+        s.history(redo: false)
+        try check("Отмена возвращает закрепление на своё место", s.favoriteIDs == [a, b])
+        s.history(redo: true)
+        try check("Повторное снятие сохраняет исходную папку", s.favoriteIDs == [a] && s.layout.contents == nested)
+        s.history(redo: false)
         s.go(Session.all)
         s.query = s.label(c)
         let query = s.query
@@ -168,6 +417,64 @@ extension CoreTests {
                   s.addFavoriteApplications([known, known]) && s.favoriteIDs.count == 5 && s.favoriteIDs.last == grid[4])
         try check("Перенос не создаёт запусков или статистику",
                   launches == 0 && s.lastOpenedIDs.isEmpty && grid.allSatisfy { s.launchCount($0) == 0 })
+    }
+
+    private static func folderWidgetTests(in directory: URL, apps: [Installed]) throws {
+        let store = Store(directory: directory)
+        let s = Session(store: store, catalog: apps) { _, _ in }
+        let grid = try Data(contentsOf: store.file)
+        for widget in [BoardWidget.clock, .week, .folders, .disks] { s.toggleWidget(widget) }
+        guard let page = s.homePage else { throw Issue("Missing Home") }
+        try check("Стандартные папки не требуют записи личных путей",
+                  page.folderPaths == nil && page.folderURLs == BoardPage.standardFolders)
+        let folder = directory.appendingPathComponent("Sample", isDirectory: true)
+        s.chooseFolder(folder, at: 2, on: page.id)
+        let loaded = try store.loadBoards(home: true).pages[0]
+        try check("Папка и порядок четырёх виджетов переживают перезапуск",
+                  loaded.widgets == [.clock, .week, .folders, .disks] && loaded.folderURLs[2].path == folder.path)
+        s.nudgeBoard(1, widget: .folders)
+        try check("Виджет папок и диск меняются местами", s.homePage?.widgets == [.clock, .week, .disks, .folders])
+        s.history(redo: false)
+        s.chooseFolder(folder, at: 0, on: page.id)
+        try check("Повторный адрес не заменяет другую папку", s.boardIssue == .duplicateFolder && s.homePage == loaded)
+        s.chooseFolder(URL(string: "https://example.org")!, at: 1, on: page.id)
+        s.chooseFolder(directory, at: 8, on: page.id)
+        s.chooseFolder(directory, at: 0, on: UUID())
+        try check("Отвергнуты веб-адрес, неверное место и чужая страница", s.homePage == loaded)
+        s.preferences.desktop.locked = true
+        s.resetFolders(on: page.id)
+        s.chooseFolder(directory, at: 1, on: page.id)
+        try check("Заблокированная раскладка защищает виджет", s.homePage == loaded)
+        s.preferences.desktop.locked = false
+        s.resetFolders(on: page.id)
+        try check("Сброс виджета не затрагивает сетку", s.homePage == page && (try Data(contentsOf: store.file)) == grid)
+        s.history(redo: false)
+        try check("Отмена возвращает пользовательский адрес", s.homePage == loaded)
+        let legacy = try JSONSerialization.jsonObject(with: Data(contentsOf: store.homeFile)) as? [String: Any]
+        let pages = legacy?["pages"] as? [[String: Any]]
+        try check("Старая версия видит совместимый список виджетов",
+                  (pages?.first?["widgets"] as? [String]) == ["clock", "week"])
+        try check("Без нового поля остаются крупные карточки", !loaded.usesCompactWidgets && pages?.first?["compactWidgets"] == nil)
+        s.setCompactWidgets(true, on: UUID())
+        s.preferences.desktop.locked = true
+        s.setCompactWidgets(true, on: page.id)
+        try check("Чужая страница и блокировка не меняют размер виджетов", s.homePage == loaded)
+        s.preferences.desktop.locked = false
+        s.toggleWidget(.clock)
+        s.setCompactWidgets(true, on: page.id)
+        let compact = try store.loadBoards(home: true).pages[0]
+        try check("Компактный ряд сохраняется без часов и с выбранной папкой",
+                  compact.usesCompactWidgets && compact.widgets == [.week, .folders, .disks] &&
+                  compact.folderPaths == loaded.folderPaths && compact.groups == loaded.groups &&
+                  (try Data(contentsOf: store.file)) == grid)
+        s.history(redo: false)
+        try check("Отмена размера не возвращает часы", s.homePage?.usesCompactWidgets == false &&
+                  s.homePage?.widgets == compact.widgets)
+        s.history(redo: true)
+        try check("Повтор включает компактный ряд", s.homePage == compact)
+        s.setCompactWidgets(false, on: page.id)
+        try check("Возврат к карточкам не теряет пользовательский путь", s.homePage?.compactWidgets == nil &&
+                  s.homePage?.folderPaths == loaded.folderPaths && s.homePage?.widgets == compact.widgets)
     }
 
     private static func quickStripTests(in directory: URL) throws {

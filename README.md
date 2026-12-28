@@ -2,7 +2,7 @@
 
 A native macOS app launcher with a customizable grid, nested folders, keyboard shortcuts and an optional four-finger trackpad gesture.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.1) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.2) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
@@ -11,12 +11,12 @@ A native macOS app launcher with a customizable grid, nested folders, keyboard s
 Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
 1. If Apsio is running, bring its window to the front and press **⌘Q**.
-2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.1/Apsio-0.8.1-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.1/Apsio-0.8.1-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.2/Apsio-0.8.2-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.2/Apsio-0.8.2-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
 3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
 
 ### If macOS can’t verify Apsio
 
-This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.1). **If macOS reports damage or malware, stop and leave the app closed.**
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.2). **If macOS reports damage or malware, stop and leave the app closed.**
 
 1. Try to open Apsio from **Applications**, then dismiss the verification alert.
 2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
@@ -46,6 +46,8 @@ The grid hides when you switch to another app and as soon as Apsio sends a launc
 
 Click anywhere on the back arrow or the folder title to go up one level. When you open an editor, you can start typing immediately. Press Esc to cancel.
 
+Use the side buttons on your mouse to go back and forward through nested folders. Apsio restores the page and selection. Back on Home leaves the window open. Opening another folder starts a new path. Mouse utilities can also send **⌘[** and **⌘]**.
+
 ### Search and Recents
 
 If you left the keyboard in Russian, try typing **ыфа** to find Safari. In the other direction, **pfv** finds Заметки (Notes). From the second character, Apsio also checks the same keys on the other layout. It keeps your text and keyboard settings intact. A badge shows the matching spelling. Press **Return** to open the result or **⌘Return** to locate it.
@@ -54,13 +56,33 @@ Drag an app from the grid, a folder, Recents or Suggestions onto **Favorites**. 
 
 Pinning leaves each original icon in place. Select several apps with ⌘-click, drag them together and use ⌘Z to undo the whole drop. Dropping a favorite again keeps it pinned.
 
+Drag a pinned icon left or right to reorder it. Drop it on the grid to remove the pin. Its original location stays the same. Press Esc to cancel a drag or ⌘Z to undo it. If the bar is full, open **+N → Organize Favorites…** to reorder the entire list.
+
 On Home, **Favorites** and **Recents** share one bar. Click **+ Add App** on the left, search and press Return to pin the first match without launching it. Once you have a favorite, use **+** beside the icons. The main **Add → Add to Favorites** menu and the context menu on an app work too.
 
 **Recents** shows up to four distinct apps opened successfully through Apsio, newest first. Available built-in Mac apps fill unused spots under **Suggestions**. They never count as launches until you open them. Both lists on the right exclude favorites and apps in Rarely Used. Disable **Settings → Grid → Show recent apps** to hide both lists and keep your favorites, grid and saved history.
 
+### Dividers
+
+Right-click an icon and choose **Add Divider…** to put a short heading above its row. On Home you can also use **+ → Add Divider…**. In a folder, use **…**. Pick a row by the name of its first app, then enter a title such as “Games”. Click the heading to rename it, move it to a free row or delete it. Press ⌘Z to undo.
+
+Dividers stay with rows. They use no icon slots and leave page boundaries intact. Search and automatic sorting on Home hide them temporarily. Your layout export includes them.
+
 ### Groups and widgets
 
-Choose **Home → Add → Widgets** for a clock, the current week, a note or **Disks**. Pick **New Group** for a row of shortcuts under a heading. Drag an app from the grid onto a group or right-click it and choose **Add to Group**. Its original icon stays in place. Choose **Add Website** or drop a link onto a group.
+Choose **Home → Add → Widgets** for a clock, a monthly calendar, a note, **Folders** or **Disks**. Pick **New Group** for a row of shortcuts under a heading. Drag an app from the grid onto a group or right-click it and choose **Add to Group**. Its original icon stays in place. Choose **Add Website** or drop a link onto a group.
+
+Turn on **Add → Widgets → Compact widgets** to fit the current page’s widgets in one row. Click the date to browse the month or **↗** to open Apple Calendar directly. Right-click a widget to change the size or hide it. Other pages keep their own settings.
+
+**Calendar** highlights today and uses the first weekday set in macOS. Use the arrows to change months and the target between them to return to today. The month title, **↗** and the date on the clock open Apple Calendar. The time opens Clock.
+
+![Apsio’s December calendar with colored dots and four sample events for Monday, December 28.](docs/assets/calendar-en.png)
+
+**Calendar events** are optional and off by default. Click **Show events…** in the date popover or open **Settings → General → Calendar events**. Turn on the switch to request access. Select a day to see its schedule on the right, or use the arrow keys to move by day or week. Up to three dots show different calendar colors. All-day events come first.
+
+macOS requires **Full Access** to read events. Apsio reads only while the popover is open. It uses titles, times, all-day status and calendar colors for the visible dates. Apsio never edits, exports, stores on disk or sends those events. Turn the switch off to stop reading. To revoke the system permission, open **System Settings → Privacy & Security → Calendars**.
+
+**Folders** opens Downloads, Desktop and Documents in Finder. Use **…** on the widget to replace any shortcut or restore the defaults. Custom paths stay on this Mac and are excluded from layout exports.
 
 **Disks** shows free space and total capacity on Home or a board. Automatic mode prefers an external drive, then the startup disk. Click the name to choose a specific volume for this page. The card waits for that volume if it disconnects. Click the capacity to open it in Finder. Eligible external drives have an eject button with a confirmation prompt. Apsio never forces an eject.
 
@@ -80,7 +102,7 @@ Choose a period in **Settings → Grid → Home order** or **Home → ••• 
 
 ## Optional boards
 
-Turn on **Settings → Grid → Show boards** and press **⌘5**. The first page has a clock, the current week and a blank note. Click the clock or week to open Clock or Calendar. Use **Add → Widgets** to choose which cards appear on each page. The cards use local time and text. Press **Fn + N** for Notification Center or click the clock in the menu bar, then choose **Edit Widgets**. Apple provides [Mac and iPhone widgets](https://support.apple.com/guide/mac-help/mchl52be5da5/mac) on the desktop and in Notification Center. Apsio cannot host third-party WidgetKit widgets.
+Turn on **Settings → Grid → Show boards** and press **⌘5**. The first page has a clock, a monthly calendar and a blank note. Use **Add → Widgets** to choose which cards appear on each page. The cards use local time and text. Press **Fn + N** for Notification Center or click the clock in the menu bar, then choose **Edit Widgets**. Apple provides [Mac and iPhone widgets](https://support.apple.com/guide/mac-help/mchl52be5da5/mac) on the desktop and in Notification Center. Apsio cannot host third-party WidgetKit widgets.
 
 - Choose **Add → New Board** and give the page a name. Click the page name to switch pages or choose **Open This Board First**. Swipe horizontally, use Page Up / Page Down or click the dots to turn pages.
 - Use **New Group** for a visible row of shortcuts. Add apps from the picker or an app’s context menu. Drag shortcuts inside a group or to another group. Use the context menu to move one to a different page. Apps keep their places in the main grid.
@@ -105,6 +127,7 @@ Turn on **Settings → Grid → Show boards** and press **⌘5**. The first page
 | Undo or redo a layout change | ⌘ Z or ⇧ ⌘ Z |
 | Refresh the app list | ⌘ R |
 | Open Settings | ⌘ , |
+| Go back or forward through folders | ⌘[ or ⌘] |
 | Go back or hide the grid | Esc |
 | Quit | ⌘ Q |
 
@@ -175,11 +198,13 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.8.1-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.8.2-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
 
-Run `./test.sh --favorites-window` for drag targets, cancellation, quick launches and focus changes. It opens a temporary test app to check macOS activation with an isolated layout.
+Run `./test.sh --favorites-window` for pinning, reordering, unpinning, cancellation, mouse and keyboard folder navigation, divider editing, compact and full-size widgets, month controls, quick launches and focus changes. It opens a temporary test app to check macOS activation with an isolated layout.
+
+Run `./test.sh --calendar-window` for the two calendar modes, permission choices, day selection, updates, error recovery and revocation. This test uses synthetic events and never requests access to personal calendars.
 
 Run `./test.sh --trackpad` for synthetic four-finger gestures. Run `./test.sh --trackpad-window` for the settings, live feedback and show/hide behavior in an isolated window. Its helper consumes generated frames and does not open a real trackpad.
 

@@ -114,7 +114,7 @@ final class LauncherContent {
         installed = false
         window.contentView = nil
         pointer.frames = [:]
-        pointer.recentFrames = [:]
+        pointer.shortcutFrames = [:]
         pointer.scrollAreas = [:]
     }
 }

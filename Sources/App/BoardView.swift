@@ -65,15 +65,23 @@ private struct HomeLayout: SwiftUI.Layout {
     let minimumGrid: CGFloat
     let rows: Int
     let occupiedRows: Int
+    let captionSpace: CGFloat
 
     private func heights(_ subviews: Subviews) -> (top: CGFloat, grid: CGFloat, content: CGFloat) {
         let top = subviews[0].sizeThatFits(.init(width: viewport.width, height: nil)).height.rounded(.up)
         guard subviews.count == 2 else { return (top, 0, top) }
         let remaining = viewport.height - top
         if remaining >= minimumGrid { return (top, remaining, viewport.height) }
+        // A short final page may still fit below the widgets. Size its occupied
+        // rows to the space left, without making empty slots consume wheel events.
+        // ApplicationGrid divides the proposed height by the configured row count.
+        if occupiedRows > 0, occupiedRows < rows {
+            let fitted = (remaining - captionSpace) * CGFloat(rows) / CGFloat(occupiedRows) + captionSpace
+            if fitted >= minimumGrid { return (top, min(fitted, viewport.height), viewport.height) }
+        }
         // At the bottom, one full grid should fit exactly. Size all slots as on a
         // regular page but do not require scrolling past unused trailing rows.
-        let occupied = (viewport.height * CGFloat(occupiedRows) / CGFloat(rows)).rounded(.up)
+        let occupied = ((viewport.height - captionSpace) * CGFloat(occupiedRows) / CGFloat(rows) + captionSpace).rounded(.up)
         return (top, viewport.height, max(viewport.height, top + occupied))
     }
 
@@ -106,11 +114,13 @@ struct HomeGrid: View {
             let rows = session.rows
             let minimum = min(session.preferences.showLabels ? 60.0 : 48.0, viewport.height / CGFloat(rows) * 0.8)
             let occupiedRows = (session.grid.count + session.columns - 1) / session.columns
+            let dividers = session.pageDividers
+            let captionSpace = CGFloat(dividers.count) * GridRows.caption
             let hasGrid = occupiedRows > 0
             ScrollViewReader { reader in
                 ScrollView {
-                    HomeLayout(viewport: proxy.size, minimumGrid: minimum * CGFloat(rows),
-                               rows: rows, occupiedRows: occupiedRows) {
+                    HomeLayout(viewport: proxy.size, minimumGrid: minimum * CGFloat(rows) + captionSpace,
+                               rows: rows, occupiedRows: occupiedRows, captionSpace: captionSpace) {
                         VStack(alignment: .leading, spacing: 8) {
                             if !page.widgets.isEmpty {
                                 BoardWidgets(session: session, page: page)
@@ -134,9 +144,12 @@ struct HomeGrid: View {
                         if hasGrid {
                             ApplicationGrid(session: session, viewport: viewport)
                                 .background {
-                                    VStack(spacing: 0) {
-                                        ForEach(0..<rows, id: \.self) { i in
-                                            Color.clear.id(Anchor.row(i))
+                                    GeometryReader { grid in
+                                        let metrics = GridRows(height: grid.size.height, rows: rows, dividers: dividers)
+                                        VStack(spacing: 0) {
+                                            ForEach(0..<rows, id: \.self) { i in
+                                                Color.clear.frame(height: metrics.extent(i)).id(Anchor.row(i))
+                                            }
                                         }
                                     }.allowsHitTesting(false)
                                 }
@@ -166,6 +179,7 @@ struct HomeGrid: View {
                     if new > old, let id = page.groups.last?.id { reader.scrollTo(id, anchor: .bottom) }
                 }
                 .onChange(of: page.widgets) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
+                .onChange(of: page.usesCompactWidgets) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
             }
         }
     }
@@ -295,6 +309,11 @@ private struct BoardSection: View {
                             .padding(.horizontal, 15).frame(height: 34)
                     }
                     .buttonStyle(Press(fill: Theme.surface.opacity(0.07), border: Theme.line))
+                    #if WINDOW_TESTS
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                        WindowTests.addAppFrames[group.id] = $0
+                    }
+                    #endif
                 }.font(.system(size: 13, weight: .semibold))
             } else {
                 Text(session.t(.empty)).foregroundStyle(Theme.muted)
@@ -361,6 +380,11 @@ private struct BoardShortcut: View {
         .help(hint)
         .contextMenu { actions }
         .modifier(BoardDrop(session: session, group: group, anchor: item.id, appURL: app?.url))
+        #if WINDOW_TESTS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+            WindowTests.boardItemFrames[item.id] = $0
+        }
+        #endif
     }
 
     @ViewBuilder private func symbol(_ side: CGFloat) -> some View {

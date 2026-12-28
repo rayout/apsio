@@ -10,6 +10,7 @@ struct BoardAddMenu: View {
                 Button(action: session.createFolder) {
                     Label(session.t(.newFolder), systemImage: "folder.badge.plus")
                 }
+                DividerCommand(session: session)
                 Button { session.editBoard(.favorite) } label: {
                     Label(session.t(.favorite), systemImage: "star")
                 }
@@ -47,6 +48,9 @@ struct BoardAddMenu: View {
         .disabled(session.atHome ? session.readOnly : !session.canEditBoards)
         .accessibilityLabel(session.t(.boardAdd))
         .help(session.t(.boardAdd))
+        #if WINDOW_TESTS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.addMenuFrame = $0 }
+        #endif
     }
     @ViewBuilder private var addItems: some View {
         BoardAddItems(session: session, group: nil)
@@ -59,11 +63,27 @@ struct BoardAddMenu: View {
                     set: { _ in session.toggleWidget(widget) }
                 ))
             }
+            if let page = session.surfacePage, !page.widgets.isEmpty {
+                Divider()
+                WidgetSizeToggle(session: session, page: page)
+            }
             Divider()
             Button { session.editBoard(.widgetHelp) } label: {
                 Label(session.t(.boardAppleWidgets) + "…", systemImage: "iphone")
             }
         } label: { Label(session.t(.boardWidgets), systemImage: "rectangle.3.group") }
+    }
+}
+
+struct WidgetSizeToggle: View {
+    let session: Session
+    let page: BoardPage
+
+    var body: some View {
+        Toggle(session.t(.compactWidgets), isOn: Binding(
+            get: { page.usesCompactWidgets },
+            set: { session.setCompactWidgets($0, on: page.id) }
+        ))
     }
 }
 
@@ -82,6 +102,19 @@ struct HomeShortcutMenu: View {
         } else {
             Button(session.t(.homeShortcut)) { session.addHomeShortcut(app) }
                 .disabled(session.homePage?.groups.first?.contains(app, in: session.apps) == true)
+        }
+    }
+}
+
+struct DividerCommand: View {
+    let session: Session
+
+    var body: some View {
+        if session.canArrange && !session.dividerRows.isEmpty {
+            let full = session.pageDividers.count == session.dividerRows.count
+            Button { session.editDivider() } label: {
+                Label(session.t(full ? .editDivider : .addDivider), systemImage: "rectangle.split.1x2")
+            }
         }
     }
 }

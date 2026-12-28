@@ -4,78 +4,118 @@ struct BoardWidgets: View {
     @ObservedObject var session: Session
     let page: BoardPage
     private var compact: Bool { session.atHome && page.widgets.count == 1 }
-    private var narrow: Bool { page.widgets.count > 3 }
+    private var narrow: Bool { page.widgets.count == 4 }
 
     var body: some View {
-        HStack(spacing: 13) {
-            ForEach(page.widgets, id: \.self) { widget in
-                widgetView(widget)
-                    .frame(maxWidth: .infinity)
-                    .contextMenu {
-                        if session.canEditSurface {
-                            if page.widgets.first != widget {
-                                Button(session.t(.shiftLeft)) { session.nudgeBoard(-1, widget: widget) }
-                            }
-                            if page.widgets.last != widget {
-                                Button(session.t(.shiftRight)) { session.nudgeBoard(1, widget: widget) }
-                            }
-                            Button(session.t(.boardHideWidget)) { session.toggleWidget(widget) }
-                        }
+        let widgets = page.widgets
+        if page.usesCompactWidgets {
+            GeometryReader { proxy in
+                let gap: CGFloat = 9
+                let usable = max(0, proxy.size.width - gap * CGFloat(widgets.count - 1))
+                let total = widgets.reduce(CGFloat.zero) { $0 + weight($1) }
+                HStack(spacing: gap) {
+                    ForEach(widgets, id: \.self) { widget in
+                        card(widget).frame(width: total > 0 ? usable * weight(widget) / total : 0)
                     }
+                }
+            }
+            .frame(height: 64)
+        } else if widgets.count > 4 {
+            VStack(spacing: 12) {
+                row(Array(widgets.prefix(3)))
+                row(Array(widgets.dropFirst(3)))
+            }
+        } else {
+            row(widgets)
+        }
+    }
+
+    private func weight(_ widget: BoardWidget) -> CGFloat {
+        switch widget {
+        case .folders: return 1.45
+        case .clock: return 0.78
+        case .week: return 1.04
+        default: return 1
+        }
+    }
+
+    private func row(_ widgets: [BoardWidget]) -> some View {
+        HStack(spacing: 13) {
+            ForEach(widgets, id: \.self) { widget in
+                card(widget)
             }
         }
-        .frame(height: compact ? 84 : 136)
+        .frame(height: widgets.contains(.week) ? 176 : (compact ? 84 : 136))
+    }
+
+    private func card(_ widget: BoardWidget) -> some View {
+        widgetView(widget)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contextMenu {
+                if widget == .week {
+                    Button { session.showCalendarSettings() } label: {
+                        Label(session.t(.calendarEvents) + "…", systemImage: "calendar")
+                    }
+                    if session.canEditSurface { Divider() }
+                }
+                if session.canEditSurface {
+                    WidgetSizeToggle(session: session, page: page)
+                    Divider()
+                    if page.widgets.first != widget {
+                        Button(session.t(.shiftLeft)) { session.nudgeBoard(-1, widget: widget) }
+                    }
+                    if page.widgets.last != widget {
+                        Button(session.t(.shiftRight)) { session.nudgeBoard(1, widget: widget) }
+                    }
+                    Button(session.t(.boardHideWidget)) { session.toggleWidget(widget) }
+                }
+            }
     }
 
     @ViewBuilder private func widgetView(_ widget: BoardWidget) -> some View {
         if widget == .disks {
             DiskWidget(session: session, page: page, compact: compact).id(page.id)
+        } else if widget == .folders {
+            FolderWidget(session: session, page: page, compact: compact).id(page.id)
+        } else if page.usesCompactWidgets {
+            CompactWidget(session: session, page: page, widget: widget, launch: launch)
+                .id(page.id)
+        } else if widget == .clock {
+            TimelineView(.everyMinute) { time in
+                BoardClock(date: time.date, tint: session.tint, language: session.strings.language,
+                           compact: compact, narrow: narrow, clockTitle: session.t(.boardClock),
+                           calendarTitle: session.t(.boardWeek), launch: launch)
+            }
+        } else if widget == .week {
+            InlineCalendar(session: session) { launch(.week) }.id(page.id)
         } else {
-            standardWidget(widget)
+            note
         }
     }
 
-    private func standardWidget(_ widget: BoardWidget) -> some View {
+    private func launch(_ widget: BoardWidget) {
         let bundle = widget == .clock ? "com.apple.clock" : "com.apple.iCal"
-        let app = widget == .note ? nil : session.sorted.first { $0.bundle == bundle }
-        let title = session.t(widget.title)
+        if let app = session.sorted.first(where: { $0.bundle == bundle }) {
+            session.activate(app.id)
+        } else {
+            session.boardIssue = .boardMissingApp
+        }
+    }
+
+    private var note: some View {
+        let title = session.t(.boardNote)
         return Button {
-            if widget == .note {
-                if session.canEditSurface { session.editBoard(.note) }
-            } else if let app {
-                session.activate(app.id)
-            } else {
-                session.boardIssue = .boardMissingApp
-            }
+            if session.canEditSurface { session.editBoard(.note) }
         } label: {
-            ZStack {
-                switch widget {
-                case .clock:
-                    TimelineView(.everyMinute) { time in
-                        BoardClock(date: time.date, tint: session.tint, language: session.strings.language,
-                                   compact: compact, narrow: narrow)
-                    }
-                case .week:
-                    TimelineView(.everyMinute) { time in
-                        BoardWeek(date: time.date, tint: session.tint, language: session.strings.language,
-                                  compact: compact, narrow: narrow)
-                    }
-                case .note:
-                    BoardNote(text: page.note, title: title, empty: session.t(.boardEmptyNote),
-                              tint: session.tint, readOnly: session.readOnly, compact: compact)
-                case .disks:
-                    EmptyView() // Interactive controls live outside this single-action button.
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            BoardNote(text: page.note, title: title, empty: session.t(.boardEmptyNote),
+                      tint: session.tint, readOnly: session.readOnly, compact: compact)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
         }
         .buttonStyle(Press(fill: Theme.surface.opacity(0.055), radius: 19, border: Theme.line))
-        .disabled(widget == .note && session.readOnly)
-        .help(widget == .note ? (page.note.isEmpty ? session.t(.boardEmptyNote) : page.note) : app?.name ?? title)
-        .accessibilityLabel(title)
-        .accessibilityValue(widget == .note ? page.note : Date().formatted(widget == .clock
-            ? Date.FormatStyle(date: .omitted, time: .shortened) : Date.FormatStyle(date: .long, time: .omitted)))
+        .disabled(session.readOnly)
+        .help(page.note.isEmpty ? session.t(.boardEmptyNote) : page.note)
+        .accessibilityLabel(title).accessibilityValue(page.note)
     }
 }
 
@@ -86,24 +126,33 @@ private struct BoardClock: View {
 
     let compact: Bool
     let narrow: Bool
+    let clockTitle: String
+    let calendarTitle: String
+    let launch: (BoardWidget) -> Void
     private var locale: Locale { Locale(identifier: language.rawValue) }
 
     var body: some View {
         ZStack(alignment: .leading) {
-            RadialGradient(colors: [tint.opacity(0.24), tint.opacity(0.04), .clear],
-                           center: .trailing, startRadius: 6, endRadius: 205)
-            OrbitDial(date: date, tint: tint)
-                .frame(width: 124, height: 136)
-                .scaleEffect(narrow ? 0.63 : (compact ? 0.78 : 1))
-                .frame(width: narrow ? 78 : 124)
-                .frame(height: compact ? 84 : 136)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityHidden(true)
+            Button { launch(.clock) } label: {
+                RadialGradient(colors: [tint.opacity(0.24), tint.opacity(0.04), .clear],
+                               center: .trailing, startRadius: 6, endRadius: 205)
+                    .overlay(alignment: .trailing) {
+                        OrbitDial(date: date, tint: tint)
+                            .frame(width: 124, height: 136)
+                            .scaleEffect(narrow ? 0.63 : (compact ? 0.78 : 1))
+                            .frame(width: narrow ? 78 : 124)
+                            .accessibilityHidden(true)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            }
+            .buttonStyle(Press(fill: Theme.surface.opacity(0.055), radius: 19, border: Theme.line))
+            .help(clockTitle).accessibilityLabel(clockTitle)
+            .accessibilityValue(date.formatted(date: .omitted, time: .shortened))
             Group {
                 if compact {
                     HStack(spacing: 19) {
                         digital
-                        Rectangle().fill(Theme.line).frame(width: 1, height: 34)
+                        Rectangle().fill(Theme.line).frame(width: 1, height: 34).allowsHitTesting(false)
                         VStack(alignment: .leading, spacing: 5) { weekday; day }
                     }
                 } else {
@@ -116,6 +165,7 @@ private struct BoardClock: View {
 
     private var weekday: some View {
         Text(date, format: .dateTime.weekday(narrow ? .abbreviated : .wide).locale(locale))
+            .allowsHitTesting(false).accessibilityHidden(true)
             .textCase(.uppercase).tracking(1.05).foregroundStyle(tint)
             .font(.system(size: 11, weight: .semibold)).lineLimit(1)
     }
@@ -123,14 +173,24 @@ private struct BoardClock: View {
     private var digital: some View {
         Text(String(format: "%02d:%02d", Calendar.current.component(.hour, from: date),
                     Calendar.current.component(.minute, from: date)))
+            .allowsHitTesting(false).accessibilityHidden(true)
             .font(.system(size: narrow ? 32 : 40, weight: .medium, design: .rounded)).monospacedDigit()
             .lineLimit(1).minimumScaleFactor(0.78)
     }
 
     private var day: some View {
-        Text(date, format: .dateTime.day().month(narrow ? .abbreviated : .wide).locale(locale))
-            .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.muted)
-            .lineLimit(1).minimumScaleFactor(0.8)
+        Button { launch(.week) } label: {
+            HStack(spacing: 4) {
+                Text(date, format: .dateTime.day().month(narrow ? .abbreviated : .wide).locale(locale))
+                    .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold))
+            }.foregroundStyle(Theme.muted).padding(.vertical, 3).contentShape(Rectangle())
+        }
+        .buttonStyle(Press(radius: 5)).help(calendarTitle).accessibilityLabel(calendarTitle)
+        .accessibilityValue(date.formatted(date: .long, time: .omitted))
+        #if WINDOW_TESTS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.clockDateFrame = $0 }
+        #endif
     }
 }
 
@@ -172,51 +232,6 @@ private struct OrbitDial: View {
             hand(6 * minute, length: 26, width: 2.5, color: tint)
             context.fill(Path(ellipseIn: CGRect(x: -3, y: -3, width: 6, height: 6)), with: .color(tint))
         }
-    }
-}
-
-private struct BoardWeek: View {
-    let date: Date
-    let tint: Color
-    let language: Language
-    let compact: Bool
-    let narrow: Bool
-
-    var body: some View {
-        let locale = Locale(identifier: language.rawValue)
-        let calendar = Calendar.autoupdatingCurrent
-        let first = calendar.dateInterval(of: .weekOfYear, for: date)?.start ?? date
-        let layout = compact ? AnyLayout(HStackLayout(spacing: 32)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 15))
-        layout {
-            HStack(spacing: 6) {
-                Image(systemName: "calendar").font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
-                Text(date.formatted(.dateTime.month(.wide).year().locale(locale)).capitalized(with: locale))
-                    .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.82)
-                if !compact { Spacer() }
-            }
-            .fixedSize(horizontal: compact, vertical: false)
-            .padding(.leading, 3)
-            HStack(spacing: 1) {
-                ForEach(0..<7, id: \.self) { index in
-                    let day = calendar.date(byAdding: .day, value: index, to: first) ?? date
-                    let today = calendar.isDate(day, inSameDayAs: date)
-                    VStack(spacing: 5) {
-                        Text(day.formatted(.dateTime.weekday(.short).locale(locale))
-                            .trimmingCharacters(in: CharacterSet(charactersIn: ".")))
-                            .font(.system(size: narrow ? 10 : 11, weight: .medium)).lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .foregroundStyle(today ? tint : Theme.muted)
-                        Text(day, format: .dateTime.day().locale(locale))
-                            .monospacedDigit().font(.system(size: 13, weight: today ? .bold : .medium))
-                            .foregroundStyle(today ? Theme.base : Theme.text)
-                            .frame(width: narrow ? 22 : 28, height: narrow ? 22 : 28)
-                            .background(today ? tint : .clear, in: Circle())
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-        }
-        .padding(.horizontal, narrow ? 10 : 15)
     }
 }
 

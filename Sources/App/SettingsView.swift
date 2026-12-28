@@ -48,6 +48,7 @@ struct SettingsView: View {
                 switch session.pane {
                 case .dockApps: DockSettings(session: session)
                 case .trackpad: TrackpadSettings(session: session)
+                case .calendarEvents: CalendarSettings(session: session)
                 case .design: design
                 case .gridOptions: grid
                 case .motion: motion
@@ -97,7 +98,7 @@ struct SettingsView: View {
     }
 
     private var general: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack {
                 rowTitle(.language, "globe")
                 Spacer()
@@ -169,6 +170,10 @@ struct SettingsView: View {
             detailRow(.trackpad, "hand.pinch")
                 #if WINDOW_TESTS
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.padRow = $0 }
+                #endif
+            detailRow(.calendarEvents, "calendar")
+                #if WINDOW_TESTS
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.calendarRow = $0 }
                 #endif
             HStack {
                 rowTitle(.login, "power")

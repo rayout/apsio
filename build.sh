@@ -18,7 +18,7 @@ id="local.projectresume.launcher"
 if [[ "${1:-}" == "--window-tests" ]]; then
     app=".build/WindowTests.app"
     id="$id.windowtests"
-    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift)
+    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift Tests/CalendarWindowTests.swift)
     reader_sources+=(-D TRACKPAD_FIXTURE Tests/TrackpadFrames.swift)
 elif [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     mkdir -p .build/distribution
@@ -59,6 +59,7 @@ if [[ "$app" == ".build/WindowTests.app" ]]; then
 fi
 for locale in Resources/*.lproj; do
     plutil -lint "$locale/Localizable.strings"
+    plutil -lint "$locale/InfoPlist.strings"
     cp -R "$locale" "$contents/Resources/"
 done
 cp "$icon" "$contents/Resources/ProjectResume.icns"

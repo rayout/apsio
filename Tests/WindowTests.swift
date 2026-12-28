@@ -97,6 +97,19 @@ enum WindowTests {
     static var requests: [URL] = []
     static var quickBars: [Phrase: CGRect] = [:]
     static var quickButtons: [String: CGRect] = [:]
+    static var folderButtons: [Int: CGRect] = [:]
+    static var calendarFrame: CGRect?
+    static var calendarStart: Date?
+    static var monthButtons: [Int: CGRect] = [:]
+    static var compactDate: CGRect?
+    static var addMenuFrame: CGRect?
+    // Ordering the whole launcher out may leave an inactive SwiftUI graph.
+    // Use AppKit's actual presentation state, independent of onDisappear.
+    static var monthPresented: Bool { popoverView?.window?.isVisible == true }
+    static var compactCalendarLink: CGRect?
+    static var addAppFrames: [UUID: CGRect] = [:]
+    static var boardItemFrames: [UUID: CGRect] = [:]
+    static var clockDateFrame: CGRect?
     static var pinFrame: CGRect?
     static var padRow = CGRect.zero, padSwitch = CGRect.zero, padMode = CGRect.zero
     static var opened = false
@@ -128,7 +141,7 @@ enum WindowTests {
         }
     }
 
-    private static func check(_ message: String, _ condition: Bool) throws {
+    static func check(_ message: String, _ condition: Bool) throws {
         guard condition else { throw Issue(message) }
         print("✓ \(message)")
     }
@@ -165,18 +178,18 @@ enum WindowTests {
                   candidate.apply(first, activate: true) == nil && owner.apply(other, activate: false) == nil)
     }
 
-    private static func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
+    static func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
 
     // Activation and the SwiftUI field editor are delivered on separate AppKit turns.
     // Wait for the actual state instead of assuming it happened in a fixed 300 ms.
-    private static func waitForWindow(_ condition: () -> Bool) async {
+    static func waitForWindow(_ condition: () -> Bool) async {
         for _ in 0..<45 {
             if condition() { return }
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
     }
 
-    private static func snapshot(_ window: NSWindow, _ name: String) throws {
+    static func snapshot(_ window: NSWindow, _ name: String) throws {
         guard let view = window.contentView?.superview,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { throw Issue("Не удалось получить содержимое окна") }
@@ -409,7 +422,7 @@ enum WindowTests {
     }
 
     // Send clicks only to the fixture's own 912 × 638 pt window, in top-left coordinates.
-    private static func click(_ x: CGFloat, _ y: CGFloat, in window: NSWindow) async throws {
+    static func click(_ x: CGFloat, _ y: CGFloat, in window: NSWindow) async throws {
         guard let view = window.contentView, view.bounds.size == NSSize(width: 912, height: 638) else {
             throw Issue("Для проверки редактора требуется стандартный размер окна")
         }
@@ -639,7 +652,9 @@ enum WindowTests {
         await settle()
         try await click(502, 96, in: window)
         try check("Вкладка открывается мышью", session.onBoard)
-        try await click(538, 403, in: window)
+        guard let emptyGroup = session.currentBoard?.groups.first,
+              let addApp = addAppFrames[emptyGroup.id] else { throw Issue("Нет кнопки пустой группы") }
+        try await click(addApp.midX, addApp.midY, in: window)
         try check("Кнопка пустой группы открывает выбор приложения", session.boardDraft?.action == .application)
         key(kVK_Escape, "", false)
         key(kVK_ANSI_1, "1", true)
@@ -665,6 +680,7 @@ enum WindowTests {
         await settle()
         let drop = ImageDrop()
         defer { drop.draggingPasteboard.releaseGlobally() }
+        drop.draggingLocation = NSPoint(x: addApp.midX, y: window.contentView!.bounds.height - addApp.midY + 36)
         try drop.send(url, to: window)
         await settle()
         try check("Перенос URL из браузера открывает черновик", session.boardDraft?.address == url.absoluteString && websites.isEmpty)
@@ -780,14 +796,19 @@ enum WindowTests {
         try check("Клик по результату поиска открывает сайт один раз", websites == [url, url] && !window.isVisible)
         delegate.show()
         await settle()
-        try await click(85, 357, in: window)
+        guard let items = session.currentBoard?.shortcuts, items.count > 2,
+              let website = boardItemFrames[items[0].id], let safari = boardItemFrames[items[1].id],
+              let month = calendarFrame, let date = clockDateFrame else { throw Issue("Нет координат ярлыков доски") }
+        try await click(website.midX, website.midY, in: window)
         try check("Мышь открывает ровно один сайт", websites == [url, url, url] && requests.isEmpty && !window.isVisible)
         delegate.show()
         await settle()
-        for (x, y, bundle) in [(188, 357, "com.apple.Safari"), (128, 174, "com.apple.clock"), (425, 203, "com.apple.iCal")] {
+        for (x, y, bundle) in [(safari.midX, safari.midY, "com.apple.Safari"),
+                               (date.midX, date.midY - 32, "com.apple.clock"),
+                               (month.midX, month.midY, "com.apple.iCal")] {
             let count = requests.count
             let expected = catalog.first { $0.bundle == bundle }?.url
-            try await click(CGFloat(x), CGFloat(y), in: window)
+            try await click(x, y, in: window)
             try check("Клик адресован только \(bundle)", requests.count == count + 1 && requests.last == expected &&
                       websites.count == 3 && !window.isVisible)
             delegate.show()
@@ -800,7 +821,9 @@ enum WindowTests {
         if let source = session.currentBoard?.shortcuts.first?.id {
             let change = ImageDrop()
             defer { change.draggingPasteboard.releaseGlobally() }
-            change.draggingLocation = NSPoint(x: 602, y: 638 - 523)
+            guard let lastGroup = session.currentBoard?.groups.last, let firstInGroup = lastGroup.items.first,
+                  let secondRow = boardItemFrames[firstInGroup.id] else { throw Issue("Нет второй группы") }
+            change.draggingLocation = NSPoint(x: 602, y: window.contentView!.bounds.height - secondRow.midY)
             try change.send(Data(source.uuidString.utf8), kind: .init("local.projectresume.board-shortcut"), to: window)
             await settle()
             try check("Перетаскивание ярлыка на свободное место во второй группе",
@@ -810,7 +833,8 @@ enum WindowTests {
             try check("⌘Z возвращает ярлык в первую группу", session.currentBoard?.shortcuts.first?.id == source)
             let reorder = ImageDrop()
             defer { reorder.draggingPasteboard.releaseGlobally() }
-            reorder.draggingLocation = NSPoint(x: 294, y: 638 - 359)
+            guard let anchor = boardItemFrames[items[2].id] else { throw Issue("Нет цели перестановки") }
+            reorder.draggingLocation = NSPoint(x: anchor.midX, y: window.contentView!.bounds.height - anchor.midY)
             try reorder.send(Data(source.uuidString.utf8), kind: .init("local.projectresume.board-shortcut"), to: window)
             await settle()
             try check("Перенос на значок вставляет ярлык перед ним", session.currentBoard?.shortcuts[1].id == source)
@@ -1454,7 +1478,7 @@ enum WindowTests {
         func point(_ frame: CGRect?, fraction: CGFloat = 0.5, line: Int = #line) throws -> CGPoint {
             guard let frame, !frame.isEmpty else {
                 print("Favorites panel geometry", session.showsQuickStrip, session.atHome, session.searching,
-                      session.grid.count, session.page, pointer.frames.count, pointer.recentFrames.count,
+                      session.grid.count, session.page, pointer.frames.count, pointer.shortcutFrames.count,
                       pointer.frames[.favorites] as Any, quickBars.count, window.isVisible)
                 throw Issue("Не найдена цель переноса в строке \(line)")
             }
@@ -1480,6 +1504,21 @@ enum WindowTests {
             try check("Завершение переноса очистило подсветку и превью",
                       !pointer.tracking && pointer.preview == nil && session.hovering == nil && !session.offeringFavorites)
         }
+        func movePin(_ id: String, to p: CGPoint, expecting target: Destination?,
+                     capture: String? = nil, cancel: Bool = false, line: Int = #line) async throws {
+            mouse(.leftMouseDown, try point(pointer.shortcutFrames[id], line: line))
+            mouse(.leftMouseDragged, p)
+            await settle()
+            try check("Перенос закреплённого значка показывает верную цель (\(line))",
+                      session.movingFavorite == id && session.hovering == target && pointer.preview != nil)
+            if let capture { try snapshot(window, capture) }
+            if cancel { escape() }
+            mouse(.leftMouseUp, p)
+            await settle()
+            try check("Перенос в избранном завершился без запуска программы",
+                      !pointer.tracking && pointer.preview == nil && session.hovering == nil &&
+                      session.movingFavorite == nil && !session.offeringFavorites && requests.isEmpty)
+        }
         guard let safari = catalog.first(where: { $0.englishName == "Safari" }),
               let notes = catalog.first(where: { $0.englishName == "Notes" }),
               let calendar = catalog.first(where: { $0.englishName == "Calendar" }) else { throw Issue("Missing fixture") }
@@ -1496,7 +1535,7 @@ enum WindowTests {
         try await drag(pointer.frames[.center(safari.id)], to: left, expecting: false)
         try await drag(pointer.frames[.center(notes.id)], to: right, expecting: false)
         try check("Повтор и сброс в недавние ничего не меняют", session.favoriteIDs == [safari.id])
-        try await drag(pointer.recentFrames[notes.id], to: try point(pinFrame))
+        try await drag(pointer.shortcutFrames[notes.id], to: try point(pinFrame))
         try check("Подсказку можно закрепить через плюс без открытия",
                   requests.isEmpty && session.favoriteIDs == [safari.id, notes.id] && !session.starterIDs.contains(notes.id))
         mouse(.leftMouseDown, try point(pointer.frames[.center(calendar.id)]))
@@ -1536,6 +1575,25 @@ enum WindowTests {
         let saved = try store.readLayout()
         try check("Все закрепления сохраняются отдельно от сетки",
                   saved.favorites == session.favoriteIDs && saved.contents == original.contents && requests.isEmpty)
+        try await movePin(notes.id, to: try point(pointer.shortcutFrames[safari.id]),
+                          expecting: .moveFavorite(anchor: safari.id, after: true), capture: "PinInsert")
+        try check("Первый значок стал последним и сохранился",
+                  try store.readLayout().favorites == [calendar.id, safari.id, notes.id])
+        try await movePin(notes.id, to: try point(pointer.shortcutFrames[calendar.id]),
+                          expecting: .moveFavorite(anchor: calendar.id, after: false))
+        try check("Последний значок вернулся на первое место", session.favoriteIDs == saved.favorites)
+        try await movePin(notes.id, to: try point(quickBars[.recents]), expecting: nil)
+        try await movePin(notes.id, to: CGPoint(x: -10, y: 180), expecting: nil)
+        let tile = try point(pointer.frames[.center(safari.id)])
+        try await movePin(notes.id, to: tile, expecting: .removeFavorite, cancel: true)
+        try check("Сброс мимо сетки и Escape оставляют избранное на месте", session.favoriteIDs == saved.favorites)
+        try await movePin(notes.id, to: tile, expecting: .removeFavorite, capture: "PinRemove")
+        let unpinned = try store.readLayout()
+        try check("Сброс на другую программу убирает только закрепление",
+                  unpinned.favorites == [calendar.id, safari.id] && unpinned.contents == original.contents)
+        session.history(redo: false)
+        await settle()
+        try check("Одна отмена возвращает именно прежний порядок", session.favoriteIDs == saved.favorites)
         // The surrounding strip must not swallow a document meant for a pinned app.
         let document = store.directory.appendingPathComponent("Example.txt")
         try Data("Example".utf8).write(to: document)
@@ -1555,7 +1613,7 @@ enum WindowTests {
         try check("Документ попадает только в закреплённую программу и не меняет избранное",
                   delivered && session.favoriteIDs == saved.favorites && requests.isEmpty)
         session.notice = nil
-        guard let recent = session.starterIDs.first, let icon = pointer.recentFrames[recent] else {
+        guard let recent = session.starterIDs.first, let icon = pointer.shortcutFrames[recent] else {
             throw Issue("Нет подсказок в панели")
         }
         try await click(icon.midX, icon.midY, in: window)
@@ -1565,10 +1623,237 @@ enum WindowTests {
         await settle()
         // A re-shown window can keep the same geometry without a new
         // onGeometryChange callback. Exercise the live drag hit map directly.
-        try await drag(pointer.recentFrames[recent], to: try point(pointer.frames[.favorites], fraction: 0.06))
+        try await drag(pointer.shortcutFrames[recent], to: try point(pointer.frames[.favorites], fraction: 0.06))
         try check("Перенос из недавних на звезду исключает повтор и не запускает программу",
                   session.favoriteIDs.last == recent && !session.lastOpenedIDs.contains(recent) && requests.count == 1)
         try await checkFocusLoss(delegate)
+        try await checkWidgetLinks(delegate)
+    }
+
+    private static func checkFolderButtons(_ session: Session, _ window: LauncherWindow) async throws {
+        // Convert a window-local AppKit event, never post to the global event stream.
+        func mouse(_ button: Int) throws {
+            for type in [NSEvent.EventType.otherMouseDown, .otherMouseUp] {
+                guard let base = NSEvent.mouseEvent(with: type, location: CGPoint(x: 350, y: 170),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1), let raw = base.cgEvent
+                else { throw Issue("Не создать событие боковой кнопки") }
+                raw.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+                raw.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+                raw.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
+                guard let event = NSEvent(cgEvent: raw), event.window === window,
+                      event.buttonNumber == button, event.type == type else {
+                    throw Issue("Событие мыши не относится к тестовому окну")
+                }
+                window.sendEvent(event)
+            }
+        }
+        func shortcut(_ code: Int, _ characters: String) throws {
+            guard let input = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+                keyCode: UInt16(code)) else { throw Issue("Нет клавиатурного события") }
+            NSApp.sendEvent(input)
+        }
+
+        let before = session.layout
+        let launches = requests.count
+        session.begin(.create(parent: Layout.home, items: []))
+        session.draft = "Outer"
+        session.submit()
+        guard let outer = session.selection else { throw Issue("Нет внешней папки") }
+        session.activate(outer)
+        session.begin(.create(parent: outer, items: []))
+        session.draft = "Inner"
+        session.submit()
+        guard let inner = session.selection else { throw Issue("Нет внутренней папки") }
+        await settle()
+        guard let tile = window.pointer.frames[.center(inner)] else { throw Issue("Нет значка вложенной папки") }
+        try await click(tile.midX, tile.midY, in: window)
+        try check("Клик открыл вложенную папку", session.group == inner)
+        try mouse(3)
+        try check("Нажатие и отпускание Back вернули ровно на один уровень", session.group == outer && session.selection == inner)
+        try mouse(3)
+        try mouse(3)
+        try check("Повтор Back в корне не закрыл окно", session.atHome && window.isVisible && session.selection == outer)
+        try mouse(4)
+        try check("Forward вернул на уровень с выделенным значком", session.group == outer && session.selection == inner)
+        try mouse(4)
+        try check("Второе нажатие Forward открыло вложенную папку", session.group == inner)
+        try shortcut(kVK_ANSI_LeftBracket, "[")
+        try check("Браузерное ⌘[ идёт назад", session.group == outer)
+        try shortcut(kVK_ANSI_RightBracket, "]")
+        try check("Браузерное ⌘] идёт вперёд", session.group == inner)
+        session.createFolder()
+        session.draft = "Unsaved"
+        try mouse(3)
+        try check("Back не закрывает редактор", session.group == inner && session.draft == "Unsaved" && session.editing != nil)
+        session.cancel()
+        session.query = "Safari"
+        try mouse(3)
+        try check("Боковая кнопка не меняет строку поиска", session.query == "Safari" && session.group == inner)
+        session.query = ""
+        session.go(Layout.home)
+        session.history(redo: false)
+        session.history(redo: false)
+        await settle()
+        try check("Переходы ничего не запустили и не заняли шаги отмены",
+                  window.isVisible && session.atHome && requests.count == launches && session.layout == before)
+    }
+
+    private static func checkMonthButtons(_ session: Session, _ window: LauncherWindow) async throws {
+        let calendar = Calendar.current
+        guard let current = calendarStart, let previous = monthButtons[-1], let today = monthButtons[0],
+              let next = monthButtons[1], let frame = calendarFrame else { throw Issue("Нет кнопок месяца") }
+        let count = requests.count
+        let original = session.grid
+        let page = session.homePage
+        let first = calendar.dateInterval(of: .month, for: Date())!.start
+        try check("Открыт полный текущий месяц", first == current && frame.height > 100)
+        try await click(previous.midX, previous.midY, in: window)
+        try check("Левая стрелка листает ровно на месяц назад", calendarStart == calendar.date(byAdding: .month, value: -1, to: current))
+        try await click(next.midX, next.midY, in: window)
+        try await click(next.midX, next.midY, in: window)
+        try check("Правая стрелка работает и через границу года",
+                  calendarStart == calendar.date(byAdding: .month, value: 1, to: current))
+        try snapshot(window, "MonthNext")
+        try await click(today.midX, today.midY, in: window)
+        try check("Кнопка Сегодня вернулась к текущему месяцу без запуска и сдвига сетки",
+                  calendarStart == current && calendarFrame == frame && session.homePage == page &&
+                  session.grid == original && window.isVisible && requests.count == count)
+    }
+
+    private static func checkWidgetLinks(_ delegate: AppDelegate) async throws {
+        let session = delegate.session!
+        let window = delegate.window!
+        func show() async throws {
+            delegate.show()
+            await waitForWindow { window.isKeyWindow && NSApp.isActive }
+            await settle()
+            try check("Вернулись на главную", window.isKeyWindow && session.atHome)
+        }
+        session.preferences.hideHomeExtras = false
+        session.query = ""
+        session.go(Layout.home)
+        if session.homeState == nil { session.loadHome() }
+        let widgets: [BoardWidget] = [.clock, .week, .folders, .disks]
+        for widget in widgets where session.surfacePage?.widgets.contains(widget) == false { session.toggleWidget(widget) }
+        guard let page = session.surfacePage, page.widgets == widgets,
+              let clock = catalog.first(where: { $0.bundle == "com.apple.clock" }),
+              let calendar = catalog.first(where: { $0.bundle == "com.apple.iCal" }) else {
+            throw Issue("Не найден виджет, Календарь или Часы")
+        }
+        let target = store.directory.appendingPathComponent("Example Folder", isDirectory: true)
+        let invalid = store.directory.appendingPathComponent("Example.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: invalid, withIntermediateDirectories: true)
+        let link = store.directory.appendingPathComponent("Shortcut")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: invalid)
+        try check("Значок папки не запускает приложения, их ссылки или документы",
+                  FolderWidget.directory(invalid) == nil && FolderWidget.directory(link) == nil &&
+                  FolderWidget.directory(store.directory.appendingPathComponent("Example.txt")) == nil &&
+                  FolderWidget.directory(target.appendingPathComponent("Absent")) == nil)
+        session.chooseFolder(target, at: 2, on: page.id)
+        var folders: [URL] = []
+        let previous = session.openFolder
+        defer { session.openFolder = previous }
+        session.openFolder = { folders.append($0); return true }
+        await settle()
+        try await checkFolderButtons(session, window)
+        try await checkMonthButtons(session, window)
+        try snapshot(window, "QuickWidgets")
+        guard let folder = folderButtons[2], let month = calendarFrame, let date = clockDateFrame,
+              let pin = session.favoriteIDs.first, let pinFrame = window.pointer.shortcutFrames[pin] else {
+            throw Issue("Нет геометрии кнопок виджетов и избранного")
+        }
+        let count = requests.count
+        try await click(folder.midX, folder.midY, in: window)
+        await waitForWindow { !window.isVisible }
+        try check("Клик отправил в Finder только выбранную папку и скрыл окно",
+                  folders == [target.resolvingSymlinksInPath()] && requests.count == count && !window.isVisible)
+        try await show()
+        try await click(month.midX, month.midY, in: window)
+        try check("Сетка месяца открывает только Календарь", requests.count == count + 1 &&
+                  requests.last == calendar.url && !window.isVisible)
+        try await show()
+        try await click(date.midX, date.midY, in: window)
+        try check("Дата на часах открывает только Календарь", requests.count == count + 2 &&
+                  requests.last == calendar.url && !window.isVisible)
+        try await show()
+        try await click(date.midX, date.midY - 32, in: window)
+        try check("Цифры на часах по-прежнему открывают Часы", requests.count == count + 3 &&
+                  requests.last == clock.url && !window.isVisible)
+        try await show()
+        try await click(pinFrame.midX, pinFrame.midY, in: window)
+        try check("Один клик по закреплению открывает его один раз",
+                  requests.count == count + 4 && requests.last == session.apps[pin]?.url &&
+                  folders.count == 1 && !window.isVisible)
+        try await show()
+        try await checkCompactHome(session, window, page: page, calendar: calendar)
+    }
+
+    private static func checkCompactHome(_ session: Session, _ window: LauncherWindow,
+                                         page: BoardPage, calendar: Installed) async throws {
+        let count = requests.count
+        let original = session.layout
+        session.preferences.compactHeader = true
+        session.preferences.desktop.rows = 3
+        session.preferences.desktop.columns = 8
+        session.toggleWidget(.clock)
+        session.setCompactWidgets(true, on: page.id)
+        await settle()
+        let grid = session.grid
+        guard let first = grid.first, let tile = window.pointer.frames[.center(first)],
+              let date = compactDate, let link = compactCalendarLink, let add = addMenuFrame,
+              let area = window.pointer.scrollAreas[page.id] else { throw Issue("Нет компактного ряда") }
+        try check("На главной видны программы, дата, три папки и диск без прокрутки",
+                  session.homePage?.widgets == [.week, .folders, .disks] && !area.canScrollDown &&
+                  !area.canScrollUp && tile.minY < 185 && folderButtons.count == 3 &&
+                  grid.allSatisfy { window.pointer.frames[.center($0)] != nil })
+        try check("Месяц и запуск Календаря разделены", date.maxX <= link.minX && link.maxY < tile.minY)
+        try snapshot(window, "CompactHome")
+        try await click(date.midX, date.midY, in: window)
+        await waitForWindow { monthPresented }
+        try check("Дата раскрывает весь месяц без сдвига значков и открытия приложений",
+                  monthPresented && window.isVisible && (calendarFrame?.height ?? 0) > 140 &&
+                  window.pointer.frames[.center(first)] == tile && requests.count == count)
+        session.resetViewport.send()
+        await waitForWindow { !monthPresented && window.isKeyWindow }
+        try check("При сбросе главной месяц закрывается и возвращается фокус", !monthPresented && window.isKeyWindow)
+        let command = session.t(.addDivider)
+        let menu = try await menuTitles(add.midX, add.midY, in: window, selecting: command)
+        await waitForWindow { window.firstResponder is NSTextView && session.modal }
+        try check("Из меню + открывается редактор разделителя с фокусом в названии",
+                  menu.contains(command) && session.editing == .divider(group: Layout.home, row: 0) &&
+                  window.firstResponder is NSTextView)
+        try snapshot(window, "DividerEditor")
+        session.draft = "Работа"
+        session.submit()
+        if session.dividerRows.count > 1 {
+            session.editDivider(above: 1)
+            session.draft = "Игры"
+            session.submit()
+        }
+        await settle()
+        guard let after = window.pointer.frames[.center(first)] else { throw Issue("Первая ячейка исчезла") }
+        let gap = CGPoint(x: after.midX, y: after.minY - GridRows.caption / 2)
+        try check("Текст не отнимает ячейку, по нему не срабатывает перетаскивание значка",
+                  session.grid == grid && after.minY == tile.minY + GridRows.caption &&
+                  !window.pointer.frames.values.contains { $0.contains(gap) } &&
+                  window.pointer.scrollAreas[page.id]?.canScrollDown == false)
+        try snapshot(window, "Dividers")
+        try await click(gap.x, gap.y, in: window)
+        try check("Щелчок по разделителю открывает его редактор и не запускает приложение",
+                  session.draft == "Работа" && session.editing == .divider(group: Layout.home, row: 0) &&
+                  requests.count == count && window.isVisible)
+        session.removeDivider(0)
+        if session.pageDividers[1] != nil { session.removeDivider(1) }
+        await settle()
+        try check("Удаление подписей полностью восстановило геометрию сетки", !session.modal &&
+                  session.layout == original && window.pointer.frames[.center(first)] == tile)
+        try await click(link.midX, link.midY, in: window)
+        try check("Стрелка компактной даты открывает только Календарь",
+                  requests.count == count + 1 && requests.last == calendar.url && !window.isVisible)
     }
 
     private static func checkFocusLoss(_ delegate: AppDelegate) async throws {
@@ -1726,7 +2011,8 @@ enum WindowTests {
         try snapshot(window, "FeatureEmpty")
         try check("При отключении без избранного ряд полностью исчезает",
                   quickBars.isEmpty && pinFrame == nil && session.starterIDs.isEmpty &&
-                  populatedY - (window.pointer.frames[.homeGroup(group)]?.minY ?? populatedY) == 46)
+                  left.height == 42 && right.height == left.height &&
+                  populatedY - (window.pointer.frames[.homeGroup(group)]?.minY ?? populatedY) == left.height)
         session.preferences.showRecents = true
         session.history(redo: false)
         session.history(redo: false)
@@ -2088,6 +2374,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--calendar-window") {
+                try await checkCalendarWindow(delegate)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Calendar window OK")
+                exit(0)
+            }
             if arguments.contains("--favorites-window") {
                 try await checkFavoriteDrops(delegate, escape: { key(kVK_Escape, "\u{1B}") })
                 try FileManager.default.removeItem(at: store.directory)

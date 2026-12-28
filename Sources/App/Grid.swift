@@ -7,9 +7,9 @@ private struct TileFrames: PreferenceKey {
     }
 }
 
-// A recent shortcut may also be on the grid. Track its hit area separately
-// so dragging it never rearranges the original application.
-private struct RecentFrames: PreferenceKey {
+// Pinned and recent shortcuts never overlap each other, but either may also
+// be visible in the grid. Their drag source must be independent of that tile.
+private struct ShortcutFrames: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
         value.merge(nextValue()) { _, new in new }
@@ -39,18 +39,16 @@ extension View {
         })
     }
 
-    func recentSource(_ id: String?) -> some View {
+    func shortcutSource(_ id: String) -> some View {
         background(GeometryReader { proxy in
-            if let id {
-                Color.clear.preference(key: RecentFrames.self, value: [id: proxy.frame(in: .named("ApsioGrid"))])
-            }
+            Color.clear.preference(key: ShortcutFrames.self, value: [id: proxy.frame(in: .named("ApsioGrid"))])
         })
     }
 
     func gridSurface(_ pointer: GridPointer) -> some View {
         coordinateSpace(name: "ApsioGrid")
             .onPreferenceChange(TileFrames.self) { pointer.frames = $0 }
-            .onPreferenceChange(RecentFrames.self) { pointer.recentFrames = $0 }
+            .onPreferenceChange(ShortcutFrames.self) { pointer.shortcutFrames = $0 }
             .onPreferenceChange(PageAreas.self) { pointer.scrollAreas = $0 }
     }
 }
@@ -59,9 +57,10 @@ extension View {
 @MainActor
 final class GridPointer: ObservableObject {
     var frames: [Destination: CGRect] = [:]
-    var recentFrames: [String: CGRect] = [:]
+    var shortcutFrames: [String: CGRect] = [:]
     var scrollAreas: [UUID: PageScrollArea] = [:]
-    private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags, recent: Bool)?
+    private enum Source { case grid, recent, favorite }
+    private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags, source: Source)?
     @Published private(set) var preview: (id: String, point: CGPoint, count: Int)?
     var tracking: Bool { press != nil }
 
@@ -70,14 +69,44 @@ final class GridPointer: ObservableObject {
         if preview != nil { preview = nil }
         if session.hovering != nil { session.hovering = nil }
         if session.offeringFavorites { session.offeringFavorites = false }
+        if session.movingFavorite != nil { session.movingFavorite = nil }
+    }
+
+    // Crossing another icon's midpoint leaves the marker just beyond it.
+    // Only the visible grid can remove a pin. Widgets, Recents, chrome and
+    // releases outside the window cancel instead of moving the underlying app.
+    private func favoriteTarget(_ point: CGPoint, id: String, session: Session) -> Destination? {
+        guard session.showsQuickStrip, let origin = shortcutFrames[id],
+              session.favoriteIDs.contains(id), let bar = frames[.favorites] else { return nil }
+        if bar.contains(point) {
+            var anchor: String?
+            let after = point.x > origin.midX
+            for other in session.favoriteIDs {
+                guard let frame = shortcutFrames[other], bar.contains(CGPoint(x: frame.midX, y: frame.midY)) else { continue }
+                if after && frame.midX > origin.midX && point.x >= frame.midX - 2 { anchor = other }
+                if !after && frame.midX < origin.midX && point.x <= frame.midX + 2 {
+                    anchor = other
+                    break
+                }
+            }
+            return anchor.map { .moveFavorite(anchor: $0, after: after) }
+        }
+        for (target, frame) in frames where frame.contains(point) {
+            switch target {
+            case .center, .slot: return .removeFavorite
+            default: continue
+            }
+        }
+        return nil
     }
 
     private func target(at point: CGPoint, moving item: String, in session: Session) -> Destination? {
-        guard !session.readOnly else { return nil }
+        guard !session.readOnly, !session.modal, !session.onBoard else { return nil }
+        if press?.source == .favorite { return favoriteTarget(point, id: item, session: session) }
         if frames[.favorites]?.contains(point) == true {
             return session.offeringFavorites ? .favorites : nil
         }
-        if press?.recent == true { return nil }
+        if press?.source == .recent { return nil }
         for (target, frame) in frames where frame.contains(point) {
             switch target {
             case .homeGroup:
@@ -109,22 +138,29 @@ final class GridPointer: ObservableObject {
         let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
         if event.type == .leftMouseDown {
             guard !event.modifierFlags.contains(.control), !session.modal, !session.onBoard else { return false }
-            if session.atHome && session.preferences.showRecents && !session.readOnly,
-               let id = recentFrames.first(where: { $0.value.contains(p) })?.key,
-               session.lastOpenedIDs.contains(id) || session.starterIDs.contains(id) {
-                press = (id, p, event.modifierFlags, true)
-                return true
+            if session.showsQuickStrip && !session.readOnly,
+               let id = shortcutFrames.first(where: { $0.value.contains(p) })?.key {
+                if session.favoriteIDs.contains(id) && frames[.favorites]?.contains(p) == true {
+                    press = (id, p, event.modifierFlags, .favorite)
+                    return true
+                }
+                if session.atHome && session.preferences.showRecents &&
+                    (session.lastOpenedIDs.contains(id) || session.starterIDs.contains(id)) {
+                    press = (id, p, event.modifierFlags, .recent)
+                    return true
+                }
             }
             guard let id = session.grid.first(where: { frames[.center($0)]?.contains(p) == true }),
                   session.website(id) == nil else { return false }
-            press = (id, p, event.modifierFlags, false)
+            press = (id, p, event.modifierFlags, .grid)
             return true
         }
         guard let press, event.type == .leftMouseDragged || event.type == .leftMouseUp else { return false }
         let moved = preview != nil || hypot(p.x - press.origin.x, p.y - press.origin.y) > 5
         if moved && preview == nil && !session.readOnly {
-            let ids = press.recent ? [press.id] : session.batch(press.id)
-            if session.canAddFavorites(ids) { session.offeringFavorites = true }
+            let ids = press.source == .grid ? session.batch(press.id) : [press.id]
+            if press.source == .favorite { session.movingFavorite = press.id }
+            else if session.canAddFavorites(ids) { session.offeringFavorites = true }
             preview = (press.id, p, ids.count)
         }
         let destination = moved ? target(at: p, moving: press.id, in: session) : nil
@@ -135,9 +171,13 @@ final class GridPointer: ObservableObject {
             }
         } else {
             cancel(session)
-            if press.recent {
-                if destination == .favorites { session.addFavorites([press.id]) }
-                else if !moved && recentFrames[press.id]?.contains(p) == true { session.activate(press.id) }
+            if press.source != .grid {
+                if let destination {
+                    if press.source == .favorite { session.drop(press.id, on: destination) }
+                    else if destination == .favorites { session.addFavorites([press.id]) }
+                } else if !moved && shortcutFrames[press.id]?.contains(p) == true && !session.modal {
+                    session.activate(press.id)
+                }
             } else if let destination { session.drop(press.id, on: destination) }
             else if !moved && frames[.center(press.id)]?.contains(p) == true {
                 if press.flags.contains(.command) || press.flags.contains(.shift) {
@@ -156,7 +196,9 @@ struct DragPreview: View {
     var body: some View {
         if let preview = pointer.preview {
             let pinning = session.hovering == .favorites
-            let side = pinning ? 37 : session.preferences.iconSize
+            let moving = session.movingFavorite != nil
+            let removing = session.hovering == .removeFavorite
+            let side = pinning || moving ? 37 : session.preferences.iconSize
             Group {
                 if let app = session.apps[preview.id] {
                     Image(nsImage: Icons.image(app)).resizable().interpolation(.high)
@@ -171,8 +213,8 @@ struct DragPreview: View {
                 if preview.count > 1 {
                     Text(String(preview.count)).font(.headline).foregroundStyle(Theme.base)
                         .padding(6).background(session.tint, in: Circle())
-                } else if pinning {
-                    Image(systemName: "plus.circle.fill").font(.system(size: 16, weight: .bold))
+                } else if pinning || removing {
+                    Image(systemName: removing ? "minus.circle.fill" : "plus.circle.fill").font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Theme.base, session.tint)
                         .offset(x: 4, y: -3)
                 }
@@ -180,9 +222,66 @@ struct DragPreview: View {
             .opacity(0.90)
             .shadow(color: .black.opacity(0.65), radius: 11, y: 7)
             // Leave the star and the label under the pointer readable.
-            .position(x: preview.point.x, y: preview.point.y + (pinning ? 35 : 0))
+            .position(x: preview.point.x, y: preview.point.y + (pinning || (moving && !removing) ? 35 : 0))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Drawing, drag hit testing and keyboard scrolling must agree on every row,
+/// including the non-interactive space between the app cells.
+struct GridRows {
+    static let caption: CGFloat = 22
+    let height: CGFloat
+    private let dividers: [Int: String]
+
+    init(height: CGFloat, rows: Int, dividers: [Int: String]) {
+        self.dividers = dividers
+        self.height = max(0, height - CGFloat(dividers.count) * Self.caption) / CGFloat(rows)
+    }
+
+    func top(_ row: Int) -> CGFloat {
+        let included = dividers.keys.reduce(0) { $0 + ($1 <= row ? 1 : 0) }
+        return CGFloat(row) * height + CGFloat(included) * Self.caption
+    }
+
+    func extent(_ row: Int) -> CGFloat { height + (dividers[row] == nil ? 0 : Self.caption) }
+}
+
+private struct RowCaption: View {
+    let session: Session
+    let localRow: Int
+    let title: String
+    @ViewState private var hovered = false
+
+    private var line: some View {
+        HStack(spacing: 9) {
+            Capsule().fill(session.tint).frame(width: 14, height: 3)
+            Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
+            Rectangle().fill(Theme.line).frame(height: 1)
+            if hovered && session.canArrange {
+                Image(systemName: "pencil").font(.system(size: 12)).foregroundStyle(session.tint)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: GridRows.caption)
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        if session.canArrange {
+            Button { session.editDivider(above: localRow) } label: { line }
+                .buttonStyle(Press(radius: 6))
+                .onHover { hovered = $0 }
+                .help(session.t(.editDivider))
+                .accessibilityLabel(title).accessibilityAddTraits(.isHeader)
+                .contextMenu {
+                    Button(session.t(.editDivider)) { session.editDivider(above: localRow) }
+                    Button(session.t(.removeDivider)) { session.removeDivider(session.page * session.rows + localRow) }
+                }
+        } else {
+            line.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         }
     }
 }
@@ -198,11 +297,12 @@ struct ApplicationGrid: View {
         let number: Int
         let query: String
         let items: [String]
+        let dividers: [Int: String]
     }
 
     private struct Turn {
         let id = UUID()
-        let from: [String]
+        let from: Page
         let direction: CGFloat
         let scale: CGFloat
         let animation: Animation
@@ -213,14 +313,14 @@ struct ApplicationGrid: View {
 
     var body: some View {
         let page = Page(presentation: session.presentation, group: session.group, number: session.page,
-                        query: session.query, items: session.grid)
+                        query: session.query, items: session.grid, dividers: session.pageDividers)
         GeometryReader { proxy in
             let distance = (turn?.direction ?? 0) * proxy.size.width
             let entering = arrived != turn?.id && turn != nil
             ZStack {
                 if let turn {
                     // Keep the outgoing icons visible until the incoming page is in place.
-                    GridPage(session: session, grid: turn.from, leaving: true)
+                    GridPage(session: session, grid: turn.from.items, dividers: turn.from.dividers, leaving: true)
                         .accessibilityHidden(true).allowsHitTesting(false)
                         .offset(x: entering ? 0 : -distance)
                         .opacity(entering || distance != 0 ? 1 : 0)
@@ -233,7 +333,7 @@ struct ApplicationGrid: View {
                         }
                         .id(turn.id)
                 }
-                GridPage(session: session, grid: page.items)
+                GridPage(session: session, grid: page.items, dividers: page.dividers)
                     .offset(x: entering ? distance : 0)
                     .scaleEffect(entering ? (turn?.scale ?? 1) : 1)
                     .opacity(entering && distance == 0 ? 0 : 1)
@@ -256,15 +356,15 @@ struct ApplicationGrid: View {
     // offscreen starting position after a quick reversal.
     private func targets(for page: Page, in bounds: CGRect) -> [Destination: CGRect] {
         let width = bounds.width / CGFloat(session.columns)
-        let height = bounds.height / CGFloat(session.rows)
+        let rows = GridRows(height: bounds.height, rows: session.rows, dividers: page.dividers)
         var targets: [Destination: CGRect] = [:]
         for index in 0..<session.pageSize {
             let item = page.items.indices.contains(index) ? page.items[index] : ""
             let target: Destination = item.isEmpty || Layout.isGap(item)
                 ? .slot(page.number * session.pageSize + index) : .center(item)
             let frame = CGRect(x: bounds.minX + CGFloat(index % session.columns) * width,
-                               y: bounds.minY + CGFloat(index / session.columns) * height,
-                               width: width, height: height)
+                               y: bounds.minY + rows.top(index / session.columns),
+                               width: width, height: rows.height)
             let visible = viewport.map(frame.intersection) ?? frame
             if !visible.isEmpty { targets[target] = visible }
         }
@@ -278,11 +378,11 @@ struct ApplicationGrid: View {
               let animation = session.preferences.motion.animation(paging ? .pages : .folders, reduceMotion: reduceMotion)
         else { return nil }
         if paging {
-            return Turn(from: old.items, direction: new.number > old.number ? 1 : -1, scale: 1, animation: animation)
+            return Turn(from: old, direction: new.number > old.number ? 1 : -1, scale: 1, animation: animation)
         }
         let depth = session.path(to: new.group).count - session.path(to: old.group).count
         let scale: CGFloat = depth == 0 ? 1 : (depth > 0 ? 0.94 : 1.05)
-        return Turn(from: old.items, direction: 0, scale: scale, animation: animation)
+        return Turn(from: old, direction: 0, scale: scale, animation: animation)
     }
 }
 
@@ -290,27 +390,36 @@ private struct GridPage: View {
     @ObservedObject var session: Session
     @ObservedObject private var cursor: Session.Cursor
     let grid: [String]
+    let dividers: [Int: String]
     let leaving: Bool
 
-    init(session: Session, grid: [String], leaving: Bool = false) {
+    init(session: Session, grid: [String], dividers: [Int: String], leaving: Bool = false) {
         self.session = session
         self.cursor = session.cursor
         self.grid = grid
+        self.dividers = dividers
         self.leaving = leaving
     }
 
     var body: some View {
         GeometryReader { proxy in
             let cell = proxy.size.width / CGFloat(session.columns)
-            let row = proxy.size.height / CGFloat(session.rows)
+            let rows = GridRows(height: proxy.size.height, rows: session.rows, dividers: dividers)
             ZStack {
+                ForEach(dividers.keys.sorted(), id: \.self) { row in
+                    if let title = dividers[row] {
+                        RowCaption(session: session, localRow: row, title: title)
+                            .frame(width: max(1, proxy.size.width - 12), height: GridRows.caption)
+                            .position(x: proxy.size.width / 2, y: rows.top(row) - GridRows.caption / 2)
+                    }
+                }
                 ForEach(0..<session.pageSize, id: \.self) { index in
                     let id = grid.indices.contains(index) ? grid[index] : ""
-                    IconTile(session: session, id: id, index: index, cell: cell, row: row,
+                    IconTile(session: session, id: id, index: index, cell: cell, row: rows.height,
                              current: cursor.id == id, leaving: leaving)
                         .equatable()
                         .position(x: (CGFloat(index % session.columns) + 0.5) * cell,
-                                  y: (CGFloat(index / session.columns) + 0.5) * row)
+                                  y: rows.top(index / session.columns) + rows.height / 2)
                 }
                 if grid.allSatisfy(Layout.isGap) {
                     VStack(spacing: 13) {
@@ -340,6 +449,7 @@ private struct GridPage: View {
 private struct IconTile: View, Equatable {
     let session: Session
     let id: String
+    let index: Int
     let cell: CGFloat
     let row: CGFloat
     let leaving: Bool
@@ -356,6 +466,7 @@ private struct IconTile: View, Equatable {
     init(session: Session, id: String, index: Int, cell: CGFloat, row: CGFloat, current: Bool, leaving: Bool) {
         self.session = session
         self.id = id
+        self.index = index
         self.cell = cell
         self.row = row
         self.leaving = leaving
@@ -374,13 +485,13 @@ private struct IconTile: View, Equatable {
     }
 
     nonisolated static func == (lhs: IconTile, rhs: IconTile) -> Bool {
-        lhs.session === rhs.session && lhs.id == rhs.id && lhs.version == rhs.version &&
+        lhs.session === rhs.session && lhs.id == rhs.id && lhs.index == rhs.index && lhs.version == rhs.version &&
         lhs.selected == rhs.selected && lhs.marked == rhs.marked && lhs.hover == rhs.hover &&
         lhs.group == rhs.group && lhs.searching == rhs.searching && lhs.page == rhs.page &&
         lhs.cell == rhs.cell && lhs.row == rhs.row && lhs.leaving == rhs.leaving
     }
     private var size: CGFloat {
-        min(session.preferences.iconSize, cell - 6, max(28, row - (session.preferences.showLabels ? labelHeight + 4 : 4)))
+        min(session.preferences.iconSize, cell - 6, max(16, row - (session.preferences.showLabels ? labelHeight + 4 : 4)))
     }
     private var labelHeight: CGFloat { row < 87 ? 17 : 30 }
     private var style: FolderStyle { session.layout.styles?[id] ?? FolderStyle() }
@@ -421,7 +532,7 @@ private struct IconTile: View, Equatable {
                 .frame(width: cell - 6, height: labelHeight, alignment: .top)
             }
         }
-        .frame(width: cell - 4, height: row - 3)
+        .frame(width: cell - 4, height: max(0, row - 3))
     }
 
     private func tile(name: String, date: String?) -> some View {
@@ -435,7 +546,7 @@ private struct IconTile: View, Equatable {
                     face(name: name, date: date)
                 }
             }
-            .frame(width: cell - 4, height: row - 3)
+            .frame(width: cell - 4, height: max(0, row - 3))
             .contentShape(RoundedRectangle(cornerRadius: 15))
             .background {
                 if blank && hover != nil {
@@ -460,7 +571,7 @@ private struct IconTile: View, Equatable {
         .frame(width: cell, height: row)
         .overlay {
             if hover == .before(id) || hover == .after(id) {
-                Capsule().fill(session.tint).frame(width: 3, height: 80)
+                Capsule().fill(session.tint).frame(width: 3, height: min(80, max(0, row - 6)))
                     .offset(x: (hover == .before(id) ? -1 : 1) * (cell / 2 - 1))
                     .allowsHitTesting(false)
             }
@@ -551,6 +662,10 @@ private struct IconTile: View, Equatable {
                 Button(session.t(.shiftLeft)) { session.selectAndShift(id, by: -1) }.disabled(session.items.first == id)
                 Button(session.t(.shiftRight)) { session.selectAndShift(id, by: 1) }.disabled(session.items.last == id)
                 Button(session.t(.insertGap)) { session.insertSpace(before: id) }
+                let localRow = index / session.columns
+                Button(session.t(session.pageDividers[localRow] == nil ? .addDivider : .editDivider)) {
+                    session.editDivider(above: localRow)
+                }
                 if session.pageCount > 1 {
                     Menu(session.t(.toPage)) {
                         ForEach(0..<session.pageCount, id: \.self) { page in

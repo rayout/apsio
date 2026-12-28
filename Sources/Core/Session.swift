@@ -4,6 +4,7 @@ import Combine
 enum Destination: Hashable {
     case before(String), after(String), center(String), group(String), page(Int), pageArrow(Int), slot(Int), homeGroup(UUID)
     case favorites
+    case moveFavorite(anchor: String, after: Bool), removeFavorite
 }
 
 enum FolderAction: Equatable {
@@ -11,6 +12,7 @@ enum FolderAction: Equatable {
     case rename(String)
     case dissolve(String)
     case namePage(Int)
+    case divider(group: String, row: Int)
 }
 
 @MainActor
@@ -25,6 +27,7 @@ final class Session: ObservableObject {
     @Published var boardCursor: UUID?
     @Published var boardIssue: Phrase?
     var openWebsite: (URL) -> Bool = { _ in false }
+    var openFolder: (URL) -> Bool = { _ in false }
     var columns: Int { preferences.desktop.columns }
     var rows: Int { preferences.desktop.rows }
     var pageSize: Int { columns * rows }
@@ -65,6 +68,14 @@ final class Session: ObservableObject {
     var restoreAfterLaunchFailure: () -> Void = {}
     @Published private(set) var group = Layout.home
     @Published private(set) var page = 0
+    // The parent chain is the back path. Remember just the folders we left,
+    // including the page and focused item, independently of layout undo/redo.
+    private struct FolderVisit {
+        let id: String
+        let page: Int
+        let selection: String?
+    }
+    private var forwardFolders: [FolderVisit] = []
     // Arrow keys within one page only affect the cursor, its hint and the selected cells.
     @MainActor
     final class Cursor: ObservableObject {
@@ -90,6 +101,7 @@ final class Session: ObservableObject {
     }
     @Published var editing: FolderAction?
     @Published var draft = ""
+    @Published var dividerRow = 0
     @Published var decoration = FolderStyle()
     @Published private(set) var importingPicture: Task<Void, Never>?
     @Published private(set) var marked: Set<String> = []
@@ -248,7 +260,7 @@ final class Session: ObservableObject {
     var checkAppsGesture: () -> Void = {}
     @Published var trackpadFeedback: Phrase?
     var retryTrackpad: () -> Void = {}
-    var settingsDetail: Bool { pane == .dockApps || pane == .trackpad }
+    var settingsDetail: Bool { pane == .dockApps || pane == .trackpad || pane == .calendarEvents }
     @Published var preferences: Preferences {
         didSet {
             guard preferences != oldValue else { return }
@@ -338,6 +350,12 @@ final class Session: ObservableObject {
         checkShortcut(preferences.desktop.hotkey, activate: false)
     }
 
+    func showCalendarSettings() {
+        guard !modal else { return }
+        toggleSettings()
+        pane = .calendarEvents
+    }
+
     func toggleSettings() {
         guard editing == nil, boardDraft == nil else { return }
         showingSettings.toggle()
@@ -352,6 +370,7 @@ final class Session: ObservableObject {
 
     @Published var hovering: Destination?
     @Published var offeringFavorites = false
+    @Published var movingFavorite: String?
     private var searchResults = SearchIndex.Results()
     func keyboardMatch(for id: String?) -> SearchIndex.Alternate? {
         searchResults.correction(for: id)
@@ -489,6 +508,43 @@ final class Session: ObservableObject {
     }
     var grid: [String] { Array(items.dropFirst(page * pageSize).prefix(pageSize)) }
 
+    // The editor stores an absolute row. The visible page uses local indices,
+    // just like the cells, so a caption never consumes a slot or changes paging.
+    var dividerRows: Range<Int> {
+        let start = page * rows
+        let count = min(pageSize, max(0, items.count - page * pageSize))
+        return start..<(start + (count + columns - 1) / columns)
+    }
+
+    var pageDividers: [Int: String] {
+        guard !searching, !catalogView, !homeSorted, let titles = layout.rowTitles?[group] else { return [:] }
+        let visible = dividerRows
+        var result: [Int: String] = [:]
+        for row in visible { result[row - visible.lowerBound] = titles[row] }
+        return result
+    }
+
+    func editDivider(above localRow: Int? = nil) {
+        guard canArrange, !modal else { return }
+        let visible = dividerRows
+        let row: Int
+        if let localRow {
+            guard (0..<visible.count).contains(localRow) else { return }
+            row = visible.lowerBound + localRow
+        } else if let free = visible.first(where: { layout.rowTitles?[group]?[$0] == nil }) {
+            row = free
+        } else if let first = visible.first {
+            row = first
+        } else { return }
+        begin(.divider(group: group, row: row))
+    }
+
+    func removeDivider(_ row: Int) {
+        guard canArrange, dividerRows.contains(row), layout.rowTitles?[group]?[row] != nil,
+              !modal || editing == .divider(group: group, row: row) else { return }
+        if commit({ try $0.setDivider(nil, in: group, above: row) }) { cancel() }
+    }
+
     func children(_ id: String) -> [String] {
         visible[id] ?? []
     }
@@ -621,6 +677,9 @@ final class Session: ObservableObject {
     // might need resetting. Do not invalidate the entire grid in that case.
     @Published private(set) var presentation = 0
     let resetViewport = PassthroughSubject<Void, Never>()
+    let dismissCalendar = PassthroughSubject<Void, Never>()
+    // The popover can be the key window while the launcher is still active.
+    var presentingCalendar = false
 
     func reset(checkForUpdates: Bool = false) {
         pendingLaunch = nil
@@ -641,8 +700,13 @@ final class Session: ObservableObject {
     }
 
     func go(_ destination: String) {
+        enter(destination, preserveForwardPath: false)
+    }
+
+    private func enter(_ destination: String, preserveForwardPath: Bool) {
         guard [Self.all, Self.recent, Self.suggestions].contains(destination) ||
               (destination == Self.boards && preferences.showBoards) || layout.contents[destination] != nil else { return }
+        if !preserveForwardPath { forwardFolders.removeAll(keepingCapacity: true) }
         if boardCursor != nil { boardCursor = nil }
         if boardIssue != nil { boardIssue = nil }
         if !marked.isEmpty { marked = [] }
@@ -663,17 +727,38 @@ final class Session: ObservableObject {
         selection = nil
     }
 
+    // Browser buttons must never dismiss the launcher or interrupt an editor.
+    @discardableResult
+    func navigateFolder(forward: Bool) -> Bool {
+        guard !modal, !busy, query.isEmpty, !catalogView else { return false }
+        if forward {
+            guard let visit = forwardFolders.last else { return false }
+            guard layout.titles[visit.id] != nil, parent(of: visit.id) == group else {
+                forwardFolders.removeAll()
+                return false
+            }
+            forwardFolders.removeLast()
+            enter(visit.id, preserveForwardPath: true)
+            if let item = visit.selection, items.contains(item) { reveal(item) }
+            else { showPage(min(visit.page, pageCount - 1)) }
+        } else {
+            guard let parent = parent(of: group) else { return false }
+            let child = group
+            forwardFolders.append(FolderVisit(id: child, page: page, selection: selection))
+            enter(parent, preserveForwardPath: true)
+            reveal(child)
+        }
+        return true
+    }
+
     func back() {
         if showingSettings { toggleSettings() }
         else if boardDraft != nil { cancelBoardEditor() }
         else if editing != nil { cancel() }
         else if !marked.isEmpty { clearSelection() }
         else if !query.isEmpty { query = "" }
-        else if let parent = parent(of: group) {
-            let child = group
-            go(parent)
-            reveal(child)
-        } else if group != Layout.home { go(Layout.home) }
+        else if parent(of: group) != nil { navigateFolder(forward: false) }
+        else if group != Layout.home { go(Layout.home) }
         else { hide() }
     }
 
@@ -810,6 +895,9 @@ final class Session: ObservableObject {
 
     func begin(_ action: FolderAction) {
         guard !readOnly, !showingSettings else { return }
+        if case .divider(let parent, let row) = action {
+            guard canArrange, !modal, parent == group, dividerRows.contains(row) else { return }
+        }
         stopPictureImport()
         notice = nil
         editing = action
@@ -820,6 +908,9 @@ final class Session: ObservableObject {
             draft = label(id)
             decoration = layout.styles?[id] ?? FolderStyle()
         case .namePage(let number): draft = layout.pages?[number] ?? ""
+        case .divider(let parent, let row):
+            dividerRow = row
+            draft = layout.rowTitles?[parent]?[row] ?? ""
         }
     }
 
@@ -841,6 +932,10 @@ final class Session: ObservableObject {
                 try next.decorate(id, decoration)
                 newID = id
             case .namePage(let number): try next.namePage(number, name)
+            case .divider(let parent, let row):
+                guard canArrange, parent == group, dividerRows.contains(row), dividerRows.contains(dividerRow)
+                else { throw Issue(.badLayout) }
+                try next.setDivider(name, in: parent, above: dividerRow, replacing: row)
             case .rename(let id):
                 if name != label(id) { try next.rename(id, to: name) }
                 try next.decorate(id, decoration)
@@ -885,6 +980,13 @@ final class Session: ObservableObject {
         switch target {
         case .favorites:
             addFavorites(ids)
+        case .moveFavorite(let anchor, let after):
+            guard showsQuickStrip, item != anchor, favoriteIDs.contains(item), favoriteIDs.contains(anchor) else { return }
+            updateFavorites { $0.moveFavorite(item, relativeTo: anchor, after: after) }
+        case .removeFavorite:
+            // Unlike a toggle, dropping a stale reference cannot re-pin it.
+            guard showsQuickStrip, favoriteIDs.contains(item) else { return }
+            updateFavorites { $0.pin(item) }
         case .slot(let slot):
             guard canArrange else { return }
             if commit({ try $0.place(ids, in: group, at: slot, visible: items) }) { reveal(item) }
@@ -968,8 +1070,13 @@ extension Session {
     @discardableResult
     func addFavorites(_ ids: [String]) -> Bool {
         guard canAddFavorites(ids) else { return false }
+        return updateFavorites { $0.addFavorites(ids) }
+    }
+
+    @discardableResult
+    private func updateFavorites(_ edit: (inout Layout) -> Void) -> Bool {
         let current = selection
-        guard commit({ $0.addFavorites(ids) }) else { return false }
+        guard commit(edit) else { return false }
         if let current, items.contains(current) { selection = current }
         return true
     }
