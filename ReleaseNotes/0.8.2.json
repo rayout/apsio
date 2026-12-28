@@ -1,0 +1,25 @@
+{
+  "version": "0.8.2",
+  "highlights": {
+    "en": [
+      "Drag favorites to reorder them or drop one on the grid to unpin it. ⌘Z undoes either change.",
+      "Use compact widgets. Optionally show your events beside the month or open folders in Finder.",
+      "Label rows in your grid. Use the mouse’s Back and Forward buttons inside folders."
+    ],
+    "ru": [
+      "Меняйте порядок избранного мышью. Чтобы снять закрепление, перетащите значок в сетку.",
+      "Сверните виджеты в строку. Включите события в календаре и открывайте папки в Finder.",
+      "Добавляйте подписи над рядами. Переходите по папкам боковыми кнопками мыши."
+    ],
+    "de": [
+      "Sortiere Favoriten per Drag & Drop. Ziehe ein Symbol ins Raster, um es zu lösen.",
+      "Nutze kompakte Widgets, zeige Termine neben dem Monat und öffne Ordner im Finder.",
+      "Beschrifte Reihen im Raster. Nutze die Seitentasten der Maus in Ordnern."
+    ],
+    "es": [
+      "Arrastra los favoritos para ordenarlos o suéltalos en la cuadrícula para desanclarlos.",
+      "Usa widgets compactos, muestra la agenda junto al mes y abre carpetas en el Finder.",
+      "Pon títulos a las filas y navega por las carpetas con los botones laterales del ratón."
+    ]
+  }
+}
