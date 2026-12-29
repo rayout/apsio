@@ -1,0 +1,25 @@
+{
+  "version": "0.8.3",
+  "highlights": {
+    "en": [
+      "Start typing, press → to select the next match, then press Return to open it.",
+      "Click the search field to move the caret with ← and →. Press ↑ or ↓ to browse results again.",
+      "Fast typing keeps the first letter. Esc clears the search and returns you to the grid."
+    ],
+    "ru": [
+      "Начните печатать. Нажмите → для выбора следующего результата и Return для запуска.",
+      "После клика в поиск ← и → двигают курсор. Нажмите ↑ или ↓, чтобы вернуться к результатам.",
+      "При быстром вводе первая буква сохраняется. Esc очищает поиск и возвращает в сетку."
+    ],
+    "de": [
+      "Tippe los, wähle mit → den nächsten Treffer und öffne ihn mit der Eingabetaste.",
+      "Klicke ins Suchfeld, um den Cursor mit ← und → zu bewegen. Mit ↑ oder ↓ geht’s zu den Treffern.",
+      "Beim schnellen Tippen bleibt der erste Buchstabe erhalten. Esc leert die Suche."
+    ],
+    "es": [
+      "Empieza a escribir, selecciona el siguiente resultado con → y pulsa Retorno para abrirlo.",
+      "Haz clic en el buscador y mueve el cursor con ← y →. Vuelve a los resultados con ↑ o ↓.",
+      "Al teclear rápido se conserva la primera letra. Esc borra la búsqueda y vuelve a la cuadrícula."
+    ]
+  }
+}
