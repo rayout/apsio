@@ -2,7 +2,7 @@
 
 A native macOS app launcher with a customizable grid, nested folders, keyboard shortcuts and an optional four-finger trackpad gesture.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.2) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.3) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
@@ -11,12 +11,12 @@ A native macOS app launcher with a customizable grid, nested folders, keyboard s
 Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
 1. If Apsio is running, bring its window to the front and press **⌘Q**.
-2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.2/Apsio-0.8.2-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.2/Apsio-0.8.2-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.3/Apsio-0.8.3-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.3/Apsio-0.8.3-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
 3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
 
 ### If macOS can’t verify Apsio
 
-This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.2). **If macOS reports damage or malware, stop and leave the app closed.**
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.3). **If macOS reports damage or malware, stop and leave the app closed.**
 
 1. Try to open Apsio from **Applications**, then dismiss the verification alert.
 2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
@@ -49,6 +49,10 @@ Click anywhere on the back arrow or the folder title to go up one level. When yo
 Use the side buttons on your mouse to go back and forward through nested folders. Apsio restores the page and selection. Back on Home leaves the window open. Opening another folder starts a new path. Mouse utilities can also send **⌘[** and **⌘]**.
 
 ### Search and Recents
+
+Start typing to select the first match. At the end of the query, **→** selects the next match and **←** goes back. From the first match, **←** moves the caret into the text. Press **Return** to open the selected result.
+
+Click the search field to edit the query. **←** and **→** then move the caret, even at the end of the text. Use **↑** or **↓** to return to the results, or **Esc** to clear the search.
 
 If you left the keyboard in Russian, try typing **ыфа** to find Safari. In the other direction, **pfv** finds Заметки (Notes). From the second character, Apsio also checks the same keys on the other layout. It keeps your text and keyboard settings intact. A badge shows the matching spelling. Press **Return** to open the result or **⌘Return** to locate it.
 
@@ -117,6 +121,7 @@ Turn on **Settings → Grid → Show boards** and press **⌘5**. The first page
 | --- | --- |
 | Select and launch an app | Arrow keys, then Return |
 | Search | ⌘ F or start typing |
+| Browse matches from the end of the query | → or ←, ↑ or ↓ by row |
 | Jump from a search result to its place in the grid | ⌘ Return |
 | Move the selected icon | ⌥ ← or ⌥ → |
 | Create a folder from the selection | ⌘ N |
@@ -198,9 +203,11 @@ The default build targets your Mac. To build for both CPU architectures, run `./
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.8.2-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.8.3-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
+
+Run `./test.sh --search-window` to check type-to-search, arrow navigation and text editing in a background window with sample applications.
 
 Run `./test.sh --favorites-window` for pinning, reordering, unpinning, cancellation, mouse and keyboard folder navigation, divider editing, compact and full-size widgets, month controls, quick launches and focus changes. It opens a temporary test app to check macOS activation with an isolated layout.
 

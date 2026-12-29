@@ -54,8 +54,9 @@ PLIST
     codesign --force --sign - --timestamp=none "$target"
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window|--search-window)
         case "$1" in
+            --search-window) flag=search-window; name=search-window; marker="Search window" ;;
             --favorites-window) flag=favorites-window; name=favorites-window; marker="Favorites window" ;;
             --calendar-window) flag=calendar-window; name=calendar-window; marker="Calendar window" ;;
             --trackpad-window) flag=trackpad-window; name=trackpad-window; marker="Trackpad window" ;;
@@ -71,7 +72,13 @@ case "${1:-}" in
         err="$PWD/.build/$name.err"
         : > "$log"
         : > "$err"
-        open -n -W --stdout "$log" --stderr "$err" .build/WindowTests.app --args "--$flag"
+        launch_flags=(-n -W)
+        app_flags=("--$flag")
+        if [[ "$flag" == "search-window" ]]; then
+            launch_flags+=(-g)
+            app_flags+=(--start-hidden)
+        fi
+        open "${launch_flags[@]}" --stdout "$log" --stderr "$err" .build/WindowTests.app --args "${app_flags[@]}"
         cat "$log"
         grep -qx "$marker OK" "$log" || { cat "$err" >&2; exit 1; }
         exit 0 ;;

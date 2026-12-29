@@ -59,6 +59,8 @@ final class GridPointer: ObservableObject {
     var frames: [Destination: CGRect] = [:]
     var shortcutFrames: [String: CGRect] = [:]
     var scrollAreas: [UUID: PageScrollArea] = [:]
+    var searchFrame = CGRect.null
+    var editingSearch = false
     private enum Source { case grid, recent, favorite }
     private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags, source: Source)?
     @Published private(set) var preview: (id: String, point: CGPoint, count: Int)?
@@ -137,6 +139,8 @@ final class GridPointer: ObservableObject {
     func track(_ event: NSEvent, in session: Session, height: CGFloat) -> Bool {
         let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
         if event.type == .leftMouseDown {
+            // A second click in an already focused editor does not change FocusState.
+            editingSearch = !session.modal && searchFrame.contains(p)
             guard !event.modifierFlags.contains(.control), !session.modal, !session.onBoard else { return false }
             if session.showsQuickStrip && !session.readOnly,
                let id = shortcutFrames.first(where: { $0.value.contains(p) })?.key {

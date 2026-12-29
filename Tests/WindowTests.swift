@@ -1905,6 +1905,166 @@ enum WindowTests {
         session.cancel()
     }
 
+    private static func checkSearchKeys(_ window: LauncherWindow) async throws {
+        let session = window.session!
+        try check("Фоновый запуск не открывает сетку", !window.isVisible && !window.isKeyWindow)
+        // Exercise the real field editor without taking focus from the user's app.
+        NSApp.setActivationPolicy(.prohibited)
+        window.ignoresMouseEvents = true
+        window.alphaValue = 0
+        window.orderBack(nil)
+        await settle()
+        session.preferences.motion.speed = .off
+        let fixtures = (0..<(session.pageSize + 2)).map { i in
+            Installed(url: store.directory.appendingPathComponent("Cafe \(i).app"),
+                      bundle: "local.tests.cafe.\(i)", name: "Cafe \(i)")
+        }
+        session.load(fixtures)
+        func press(_ code: Int, _ text: String, _ flags: NSEvent.ModifierFlags = [], repeatKey: Bool = false) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                        context: nil, characters: text, charactersIgnoringModifiers: text,
+                                        isARepeat: repeatKey, keyCode: UInt16(code))!
+            window.sendEvent(event)
+        }
+        func right(_ repeated: Bool = false) {
+            press(kVK_RightArrow, "\u{f703}", [.function, .numericPad], repeatKey: repeated)
+        }
+        func left() { press(kVK_LeftArrow, "\u{f702}", [.function, .numericPad]) }
+        func editor() async throws -> NSTextView {
+            await waitForWindow { window.firstResponder is NSTextView }
+            guard let field = window.firstResponder as? NSTextView else { throw Issue("Нет поля поиска") }
+            return field
+        }
+        func clickSearch() async throws {
+            await settle()
+            let frame = window.pointer.searchFrame
+            guard !frame.isEmpty, let view = window.contentView else { throw Issue("Нет границ поиска") }
+            let point = CGPoint(x: frame.midX, y: view.bounds.height - frame.midY)
+            func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                   context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            // The field editor tracks until mouse-up. Queue it only in this test process.
+            NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+            window.sendEvent(mouse(.leftMouseDown))
+            await settle()
+        }
+
+        press(kVK_ANSI_C, "c")
+        let field = try await editor()
+        try check("Первый символ не выделен при автоматическом фокусе",
+                  field.selectedRange() == NSRange(location: 1, length: 0) && session.query == "c")
+        let initial = session.items
+        guard initial.count > 1 else { throw Issue("Нет результатов для проверки поиска") }
+        right()
+        try check("Одна → сразу выбирает второй результат", session.selection == initial[1])
+        press(kVK_ANSI_A, "a")
+        let hits = session.items
+        guard hits.count > session.pageSize else { throw Issue("Не хватает результатов для второй страницы") }
+        try check("Продолжение ввода сужает запрос и выбирает первое совпадение",
+                  session.query == "ca" && session.selection == hits[0])
+        left()
+        try check("← на первом результате редактирует запрос", field.selectedRange().location == 1)
+        right()
+        try check("→ внутри текста перемещает только курсор",
+                  field.selectedRange().location == 2 && session.selection == hits[0])
+        press(kVK_LeftArrow, "\u{f702}", .shift)
+        try check("⇧← выделяет букву", field.selectedRange() == NSRange(location: 1, length: 1))
+        right()
+        try check("→ снимает выделение без перехода к значку",
+                  field.selectedRange() == NSRange(location: 2, length: 0) && session.selection == hits[0])
+        field.selectAll(nil)
+        right()
+        try check("Ручное выделение всего запроса остаётся у текстового редактора",
+                  field.selectedRange() == NSRange(location: 2, length: 0) && session.selection == hits[0])
+        field.setMarkedText("ca", selectedRange: NSRange(location: 2, length: 0),
+                            replacementRange: NSRange(location: 0, length: 2))
+        try check("Поле готово к подтверждению текста методом ввода", field.hasMarkedText())
+        right()
+        try check("→ не меняет результат при незавершённом вводе", session.selection == hits[0])
+        field.unmarkText()
+        field.setSelectedRange(NSRange(location: 2, length: 0))
+        right()
+        right(true)
+        try check("Удержание → двигает выделение без потери фокуса",
+                  session.selection == hits[2] && window.firstResponder === field)
+        left()
+        try check("← возвращает предыдущий результат", session.selection == hits[1])
+        press(kVK_DownArrow, "\u{f701}")
+        right()
+        try check("Горизонтальный выбор работает и после ↓", session.selection == hits[session.columns + 2])
+        press(kVK_LeftArrow, "\u{f702}", .option)
+        try check("⌥← перемещает курсор по словам без перестановки значков",
+                  field.selectedRange().location == 0 && session.selection == hits[session.columns + 2])
+        press(kVK_RightArrow, "\u{f703}", .option)
+        try check("⌥→ возвращает курсор в конец слова", field.selectedRange().location == 2)
+        try await clickSearch()
+        left()
+        try check("После клика ← редактирует текст даже на другом результате",
+                  field.selectedRange().location == 1 && session.selection == hits[session.columns + 2])
+        right()
+        right(true)
+        try check("После клика → останавливается в конце строки",
+                  field.selectedRange().location == 2 && session.selection == hits[session.columns + 2])
+        press(kVK_ANSI_F, "f")
+        right()
+        try check("Допечатка сохраняет режим редактирования после клика",
+                  session.query == "caf" && session.selection == hits[0])
+        left()
+        press(kVK_DownArrow, "\u{f701}")
+        right()
+        try check("↓ возвращает управление результатам из середины строки",
+                  session.selection == hits[session.columns + 1] && session.query == "caf")
+        press(kVK_Delete, "\u{7f}")
+        press(kVK_ANSI_Z, "z")
+        right()
+        try check("Пустая выдача не перемещает курсор и не запускает приложения",
+                  session.query == "caz" && session.selection == nil && requests.isEmpty)
+        press(kVK_Delete, "\u{7f}")
+        right()
+        press(kVK_Return, "\r", .command)
+        try check("⌘Return находит выбранный значок без запуска",
+                  session.query.isEmpty && session.selection == hits[1] && requests.isEmpty)
+
+        session.go(Layout.home)
+        session.preferences.compactHeader = true
+        window.makeFirstResponder(nil)
+        await settle()
+        try await clickSearch()
+        _ = try await editor()
+        right()
+        try check("Клик в пустой поиск не даёт стрелкам уйти в сетку", session.selection == nil)
+        press(kVK_ANSI_C, "c")
+        press(kVK_ANSI_A, "a")
+        right()
+        try check("Клик до ввода в компактной шапке оставляет → в тексте",
+                  session.query == "ca" && session.selection == hits[0])
+        press(kVK_Escape, "\u{1b}")
+        await settle()
+        try check("Esc сразу убирает текст и фокус из поля", session.query.isEmpty && !(window.firstResponder is NSTextView))
+        press(kVK_ANSI_C, "c")
+        right()
+        try check("Esc завершает редактирование мышью", session.query == "c" && session.selection == initial[1])
+        press(kVK_Escape, "\u{1b}")
+        window.makeFirstResponder(nil)
+        await settle()
+        press(kVK_ANSI_C, "c")
+        press(kVK_ANSI_A, "a")
+        right()
+        let compact = try await editor()
+        try check("В компактной шапке быстрый ввод и → до появления курсора не теряются",
+                  session.query == "ca" && session.selection == hits[1] &&
+                  compact.selectedRange() == NSRange(location: 2, length: 0))
+        for _ in 1..<session.pageSize { right(true) }
+        try check("Стрелки переходят на следующую страницу", session.page == 1 && session.selection == hits[session.pageSize])
+        left()
+        let target = session.apps[hits[session.pageSize - 1]]?.url
+        press(kVK_Return, "\r")
+        try check("Return запускает только выбранное приложение", target.map { requests == [$0] } == true)
+    }
+
     private static func checkFeatures(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
         let session = delegate.session!
         let window = delegate.window!
@@ -2374,6 +2534,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--search-window") {
+                try await checkSearchKeys(window)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Search window OK")
+                exit(0)
+            }
             if arguments.contains("--calendar-window") {
                 try await checkCalendarWindow(delegate)
                 try FileManager.default.removeItem(at: store.directory)

@@ -169,8 +169,10 @@ figcaption { text-align: center; margin: clamp(18px, 1.8vw, 28px) auto 0; positi
 .release .release-copy p:not(.eyebrow) + p { margin-top: .75em; color: var(--muted) }
 .release .text-link { color: var(--lime); min-height: 44px; margin-top: 9px }
 .release .text-link:hover { text-decoration: underline; text-underline-offset: .25em }
-.agenda { width: 100%; min-width: 0; max-width: 640px; justify-self: center }
-.agenda span { bottom: 8px; right: 8px }
+.release-copy kbd { color: var(--lime); font-size: .9em; white-space: nowrap; padding: 1px 6px }
+.search-shot, .agenda { width: 100%; min-width: 0; max-width: 640px; justify-self: center }
+.search-shot span, .agenda span { bottom: 8px; right: 8px }
+.agenda { margin-bottom: 25px; box-shadow: none }
 .agenda img { aspect-ratio: 1138 / 632 }
 #full.agenda-shot { width: min(94vw, 149vh, 1138px) }
 h2 { font-size: clamp(42px, 4.65vw, 72px); line-height: 1.04; margin: 20px 0 }

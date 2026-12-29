@@ -17,6 +17,37 @@ final class LauncherWindow: NSWindow {
 
     let pointer = GridPointer()
     private var pageScroll = PageScroll()
+    private var typedSearchRequest: Int?
+
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        // Wait for the outer NSTextField call. AppKit selects the entire value
+        // after installing its field editor. Keep that behavior for ⌘F.
+        guard accepted, responder is NSTextField, let request = typedSearchRequest else { return accepted }
+        typedSearchRequest = nil
+        guard request == session.focusRequest, !session.modal, !session.query.isEmpty,
+              let field = firstResponder as? NSTextView, !field.hasMarkedText(),
+              field.string == session.query else { return accepted }
+        let end = field.string.utf16.count
+        if field.selectedRange() == NSRange(location: 0, length: end) {
+            field.setSelectedRange(NSRange(location: end, length: 0))
+        }
+        return accepted
+    }
+
+    private func routesToGrid(_ field: NSTextView?, right: Bool) -> Bool {
+        guard let field, !session.query.isEmpty else { return true }
+        guard session.searching, let first = session.items.first else { return false }
+        let caret = field.selectedRange()
+        guard caret.length == 0, caret.location == field.string.utf16.count else { return false }
+        // Search already selects the first match. Left from there edits the query.
+        return right || session.selection != first
+    }
+
+    private func isSearchEditingArrow(_ code: Int) -> Bool {
+        pointer.editingSearch && (code == kVK_LeftArrow || code == kVK_RightArrow) && firstResponder is NSTextView
+    }
 
     override func miniaturize(_ sender: Any?) {
         if session.preferences.desktop.icons == .dockAndMenu { super.miniaturize(sender) }
@@ -38,7 +69,7 @@ final class LauncherWindow: NSWindow {
             session.saveBoardEditor()
             return true
         }
-        guard !session.modal else { return false }
+        guard !session.modal, !isSearchEditingArrow(code) else { return false }
         // Logitech and other mouse utilities can send the browser shortcuts
         // instead of the two physical side buttons. Keep text editing native.
         if mods == .command, !pointer.tracking,
@@ -104,6 +135,7 @@ final class LauncherWindow: NSWindow {
             return super.sendEvent(event)
         }
         if event.type == .leftMouseDown || event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            if event.type == .leftMouseDown { typedSearchRequest = nil }
             if pointer.track(event, in: session, height: contentView?.bounds.height ?? Theme.height) { return }
         }
         if pointer.tracking && event.type == .keyDown {
@@ -130,9 +162,17 @@ final class LauncherWindow: NSWindow {
         let key = Int(event.keyCode)
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let field = firstResponder as? NSTextView
-        if field?.hasMarkedText() == true { return super.sendEvent(event) }
+        if field?.hasMarkedText() == true || isSearchEditingArrow(key) { return super.sendEvent(event) }
         if key == kVK_Escape && modifiers.isEmpty {
-            if !event.isARepeat { session.back() }
+            if !event.isARepeat {
+                pointer.editingSearch = false
+                // End editing before clearing the model. Otherwise a fast Esc can
+                // leave uncommitted text in AppKit until the next keystroke.
+                if field != nil, !session.modal, !session.query.isEmpty, session.marked.isEmpty {
+                    makeFirstResponder(nil)
+                }
+                session.back()
+            }
             return
         }
         if session.editing != nil {
@@ -148,10 +188,15 @@ final class LauncherWindow: NSWindow {
         }
         if modifiers.isEmpty {
             switch key {
-            case kVK_UpArrow: session.navigate(-session.columns); return
-            case kVK_DownArrow: session.navigate(session.columns); return
+            case kVK_UpArrow, kVK_DownArrow:
+                if pointer.editingSearch, let field, !session.items.isEmpty {
+                    pointer.editingSearch = false
+                    field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+                }
+                session.navigate(key == kVK_UpArrow ? -session.columns : session.columns)
+                return
             case kVK_LeftArrow, kVK_RightArrow:
-                if field == nil || session.query.isEmpty {
+                if routesToGrid(field, right: key == kVK_RightArrow) {
                     session.navigate(key == kVK_LeftArrow ? -1 : 1)
                     return
                 }
@@ -165,8 +210,10 @@ final class LauncherWindow: NSWindow {
         }
         if field == nil, modifiers.subtracting(.shift).isEmpty,
            let text = event.characters, text.rangeOfCharacter(from: .alphanumerics) != nil {
+            pointer.editingSearch = false
             session.query += text
             session.focusRequest += 1
+            typedSearchRequest = session.focusRequest
             return
         }
         super.sendEvent(event)
@@ -186,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var revealingWithPinch = false
     private var pendingReopen: ContinuousClock.Instant?
     private var requestedFocus = false
+    private var restoreFullscreen = false
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
@@ -358,12 +406,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } else { self.toggleLauncher() }
         }
         #endif
-        show()
+        // A background relaunch must not take keyboard focus from another app.
+        restoreFullscreen = preferences.fullscreen
+        if !CommandLine.arguments.contains("--start-hidden") { show() }
         trackpad.setEnabled(preferences.trackpadEnabled)
         updates.setAutomatic(preferences.automaticUpdateChecks)
-        if preferences.fullscreen {
-            DispatchQueue.main.async { [weak session] in session?.requestFullscreen(true) }
-        }
         #if !WINDOW_TESTS
         if defaults.bool(forKey: enabledKey) { setShortcut(true) }
         #endif
@@ -542,6 +589,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         bringWindowForward()
         if !session.modal && window.firstResponder !== window { window.makeFirstResponder(nil) }
         if appearing { content.animateAppearance() }
+        if restoreFullscreen {
+            restoreFullscreen = false
+            DispatchQueue.main.async { [weak session] in session?.requestFullscreen(true) }
+        }
     }
 
     private func bringWindowForward() {

@@ -62,6 +62,9 @@ struct LauncherView: View {
         .environment(\.locale, Locale(identifier: session.strings.language.rawValue))
         .ignoresSafeArea()
         .onChange(of: session.focusRequest) { _, _ in searching = true }
+        .onChange(of: searching) { _, focused in
+            if !focused { sessionPointer.editingSearch = false }
+        }
         .onChange(of: session.group) { _, _ in searching = false }
         .onChange(of: session.modal) { _, presented in if presented && searching { searching = false } }
     }
@@ -170,7 +173,12 @@ struct LauncherView: View {
             }
             .padding(.horizontal, 13)
             .frame(width: compact ? 286 : 320, height: compact ? 32 : 36)
-            .background(Theme.input, in: Capsule())
+            .background {
+                Capsule().fill(Theme.input).onTapGesture { searching = true }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ApsioGrid")) } action: {
+                sessionPointer.searchFrame = $0
+            }
             .overlay(Capsule().strokeBorder(searching ? session.tint.opacity(0.55) : Theme.line).allowsHitTesting(false))
             .overlay {
                 // Keep the drop area measurable even for a fast drag. Covering the
