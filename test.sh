@@ -16,6 +16,12 @@ run_core_tests() {
 }
 if [[ "${1:-}" == "--features" ]]; then run_core_tests --features; exit 0; fi
 if [[ "${1:-}" == "--startup" ]]; then run_core_tests --startup; exit 0; fi
+if [[ $# == 0 || "${1:-}" == "--workspace" ]]; then
+    cp -R Resources/*.lproj .build/
+    "${compiler[@]}" Sources/Core/*.swift Tests/WorkspaceTests.swift -o .build/WorkspaceTests
+    .build/WorkspaceTests
+    if [[ "${1:-}" == "--workspace" ]]; then exit 0; fi
+fi
 if [[ $# == 0 || "${1:-}" == "--boards" || "${1:-}" == "--window" ]]; then
     cp -R Resources/*.lproj .build/
     "${compiler[@]}" Sources/Core/*.swift Tests/BoardTests.swift -o .build/BoardTests
@@ -60,8 +66,9 @@ PLIST
     codesign --force --sign - --timestamp=none "$target"
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window|--search-window|--page-motion-window|--view-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window|--search-window|--page-motion-window|--view-window|--workspace-window)
         case "$1" in
+            --workspace-window) flag=workspace-window; name=workspace-window; marker="Workspace window" ;;
             --view-window) flag=view-window; name=view-window; marker="Window modes" ;;
             --page-motion-window) flag=page-motion-window; name=page-motion-window; marker="Page motion" ;;
             --search-window) flag=search-window; name=search-window; marker="Search window" ;;
@@ -82,7 +89,7 @@ case "${1:-}" in
         : > "$err"
         launch_flags=(-n -W)
         app_flags=("--$flag")
-        if [[ "$flag" == "search-window" || "$flag" == "page-motion-window" || "$flag" == "view-window" ]]; then
+        if [[ "$flag" == "search-window" || "$flag" == "page-motion-window" || "$flag" == "view-window" || "$flag" == "workspace-window" ]]; then
             launch_flags+=(-g)
             app_flags+=(--start-hidden)
         fi

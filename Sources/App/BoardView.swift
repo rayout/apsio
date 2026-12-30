@@ -260,7 +260,7 @@ private struct BoardSection: View {
 
     @ViewBuilder private var controls: some View {
         if session.canEditSurface {
-            let visible = !session.preferences.windowMode.simplified || hovered || voiceOver
+            let visible = !session.preferences.windowMode.simplified || hovered || voiceOver || session.editingLayout
             groupControls.opacity(visible ? 1 : 0).allowsHitTesting(visible)
         }
     }
@@ -346,6 +346,7 @@ private struct BoardShortcut: View {
     let item: BoardItem
     let group: UUID
     var style: Style = .regular
+    @ViewState private var hovered = false
 
     private var app: Installed? {
         guard case .app(let bookmark) = item.target else { return nil }
@@ -378,6 +379,8 @@ private struct BoardShortcut: View {
                     Text(name).font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1).minimumScaleFactor(0.86).padding(.horizontal, 3)
                         .frame(maxWidth: inline ? nil : .infinity, minHeight: 18)
+                        .opacity(session.preferences.labelStyle != .smart || selected || hovered ||
+                                 session.editingLayout || app == nil ? 1 : 0)
                 }
             }
             .padding(.vertical, 4)
@@ -389,9 +392,10 @@ private struct BoardShortcut: View {
                            radius: 14, border: selected ? session.tint.opacity(0.68) : .clear))
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { hovered = $0 }
         .help(hint)
         .contextMenu { actions }
-        .modifier(BoardDrop(session: session, group: group, anchor: item.id, appURL: app?.url))
+        .modifier(BoardDrop(session: session, group: group, anchor: item.id, app: app))
         #if WINDOW_TESTS
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             WindowTests.boardItemFrames[item.id] = $0
@@ -420,6 +424,7 @@ private struct BoardShortcut: View {
                 Button(session.t(.boardEditSite)) { session.editBoard(.website, group: group, target: item.id) }
             }
         } else if let app {
+            AppCommands(session: session, app: app)
             Button(session.t(.locate)) { session.locate(app.id) }
             if session.atHome && !session.readOnly {
                 Button(session.t(session.favoriteIDs.contains(app.id) ? .unfavorite : .favorite)) { session.pin(app.id) }
@@ -447,15 +452,25 @@ private struct BoardShortcut: View {
 
 /// Keep drag identities inside Apsio. Dropping a website from a browser opens a draft.
 private struct BoardDrop: ViewModifier {
-    let session: Session
+    @ObservedObject var session: Session
     let group: UUID
     let anchor: UUID?
-    var appURL: URL? = nil
+    var app: Installed? = nil
     @ViewState private var hovering = false
     private static let internalID = "local.projectresume.board-shortcut"
 
     @ViewBuilder func body(content: Content) -> some View {
-        if !session.canEditSurface { content }
+        if !session.canEditSurface {
+            if app != nil {
+                content.onDrop(of: [UTType.fileURL.identifier], isTargeted: $hovering, perform: receive)
+                    .overlay {
+                        if hovering {
+                            RoundedRectangle(cornerRadius: 13).strokeBorder(session.tint, lineWidth: 2)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            } else { content }
+        }
         else if let anchor {
             content.onDrag {
                 let provider = NSItemProvider()
@@ -465,7 +480,7 @@ private struct BoardDrop: ViewModifier {
                 }
                 // Home shortcuts retain their own drag identity for reordering.
                 // Only an app shortcut offers a local URL to the Favorites strip.
-                if let appURL, session.atHome {
+                if let appURL = app?.url, session.atHome {
                     provider.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier,
                                                         visibility: .ownProcess) { done in
                         done(appURL.dataRepresentation, nil)
@@ -474,7 +489,8 @@ private struct BoardDrop: ViewModifier {
                 }
                 return provider
             }
-            .onDrop(of: [Self.internalID], isTargeted: $hovering, perform: receive)
+            .onDrop(of: app == nil ? [Self.internalID] : [Self.internalID, UTType.fileURL.identifier],
+                    isTargeted: $hovering, perform: receive)
             .overlay(alignment: .leading) {
                 if hovering { Capsule().fill(session.tint).frame(width: 3).padding(.vertical, 8).allowsHitTesting(false) }
             }
@@ -486,21 +502,50 @@ private struct BoardDrop: ViewModifier {
     }
 
     private func receive(_ providers: [NSItemProvider]) -> Bool {
-        guard let source = providers.first, providers.count == 1, !session.modal, session.canEditSurface else { return false }
+        guard let source = providers.first, !session.modal else { return false }
+        let profile = session.profiles.selected
         let page = session.surfacePage?.id
         if source.hasItemConformingToTypeIdentifier(Self.internalID) {
+            guard session.canEditSurface, providers.count == 1 else { return false }
             source.loadDataRepresentation(forTypeIdentifier: Self.internalID) { data, _ in
                 guard let data, let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else { return }
                 Task { @MainActor in
-                    if session.surfacePage?.id == page { session.moveShortcut(id, to: group, before: anchor) }
+                    if session.profiles.selected == profile, session.surfacePage?.id == page {
+                        session.moveShortcut(id, to: group, before: anchor)
+                    }
                 }
             }
             return true
         }
+        if let app, let anchor, providers.allSatisfy({ $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) {
+            // Drop providers can finish asynchronously. Keep the order and
+            // deliver once, only if the original shortcut is still in place.
+            Task { @MainActor in
+                var files: [URL] = []
+                for provider in providers {
+                    let url: URL? = await withCheckedContinuation { reply in
+                        _ = provider.loadTransferable(type: URL.self) { result in
+                            reply.resume(returning: try? result.get())
+                        }
+                    }
+                    guard let url else { return }
+                    files.append(url)
+                }
+                guard session.profiles.selected == profile, session.surfacePage?.id == page,
+                      let item = session.surfacePage?.shortcuts.first(where: { $0.id == anchor }),
+                      case .app(let bookmark) = item.target,
+                      bookmark.resolve(in: session.apps)?.id == app.id else { return }
+                _ = session.documents(files, to: app.id)
+            }
+            return true
+        }
+        guard session.canEditSurface, providers.count == 1,
+              !source.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else { return false }
         guard source.hasItemConformingToTypeIdentifier(UTType.url.identifier) else { return false }
         _ = source.loadTransferable(type: URL.self) { result in
             Task { @MainActor in
-                guard (session.atHome || session.onBoard), session.surfacePage?.id == page, !session.modal else { return }
+                guard (session.atHome || session.onBoard), session.profiles.selected == profile,
+                      session.surfacePage?.id == page, !session.modal else { return }
                 guard let url = try? result.get(), BoardSite.url(url.absoluteString) != nil else {
                     session.boardIssue = .boardInvalidURL
                     return

@@ -32,7 +32,10 @@ extension View {
                 .foregroundStyle(Theme.text).tint(session.tint)
                 .onExitCommand { presented.wrappedValue = false }
                 .onAppear { session.presentingCalendar = true }
-                .onDisappear { session.presentingCalendar = false }
+                .onDisappear {
+                    session.presentingCalendar = false
+                    session.applyDeferredProfile()
+                }
                 #if WINDOW_TESTS
                 .background(CalendarProbe().allowsHitTesting(false))
                 .coordinateSpace(name: "AgendaPopup")

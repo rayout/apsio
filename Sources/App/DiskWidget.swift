@@ -13,9 +13,9 @@ struct DiskWidget: View {
     @ViewState private var issue: Phrase?
 
     #if WINDOW_TESTS
-    private static let service = WindowTests.diskService
+    static let service = WindowTests.diskService
     #else
-    private static let service = DiskService(list: { DiskVolume.mounted() }, unmount: { url in
+    static let service = DiskService(list: { DiskVolume.mounted() }, unmount: { url in
         try NSWorkspace.shared.unmountAndEjectDevice(at: url)
     })
     #endif

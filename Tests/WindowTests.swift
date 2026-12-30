@@ -39,7 +39,7 @@ enum WindowTests {
         let result = UserDefaults(suiteName: suite)!
         if !restoring { result.set("ru", forKey: "interfaceLanguage") }
         if arguments.contains("--hidden-check") || arguments.contains("--status-menu-window") ||
-           arguments.contains("--view-window") {
+           arguments.contains("--view-window") || arguments.contains("--workspace-window") {
             var prefs = Preferences(from: result)
             prefs.desktop.icons = .invisible
             prefs.save(to: result)
@@ -101,6 +101,11 @@ enum WindowTests {
     static var pageLocations: [Int: [CGRect]] = [:]
     static var pageMotionSwitch = CGRect.zero
     static var modeFrames: [LauncherMode: CGRect] = [:]
+    static var interactionButton = CGRect.null, profileAdd = CGRect.null, expandFolderFrame = CGRect.null
+    static var layoutTools = CGRect.null
+    static var interactionSwitches: [Phrase: CGRect] = [:]
+    static var widgetBounds: [UUID: CGRect] = [:]
+    static var widgetGrips: [UUID: CGRect] = [:]
     static var elementButton = CGRect.zero
     static var elementSwitches: [Phrase: CGRect] = [:]
     static var moreFrame = CGRect.zero, sectionsFrame = CGRect.zero
@@ -2769,6 +2774,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--workspace-window") {
+                try await checkWorkspace(delegate, window: window)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Workspace window OK")
+                exit(0)
+            }
             if arguments.contains("--view-window") {
                 try await checkWindowModes(window)
                 try FileManager.default.removeItem(at: store.directory)
@@ -3454,7 +3466,7 @@ enum WindowTests {
 
 // An isolated pasteboard delivers a local file to the actual SwiftUI drop destination.
 @MainActor
-private final class ImageDrop: NSObject, NSDraggingInfo {
+final class ImageDrop: NSObject, NSDraggingInfo {
     var includeTiles = false
     weak var draggingDestinationWindow: NSWindow?
     let draggingPasteboard = NSPasteboard.withUniqueName()
@@ -3515,13 +3527,5 @@ private final class ImageDrop: NSObject, NSDraggingInfo {
             return
         }
         throw Issue("Перенос не принят. Получатели \(targets.map { String(describing: type(of: $0)) }), типы \(draggingPasteboard.types ?? [])")
-    }
-}
-
-// This private test bundle can receive its own fixture through Launch Services.
-// The production launcher declares no document types or open-file callbacks.
-extension AppDelegate {
-    @objc func application(_ application: NSApplication, open urls: [URL]) {
-        WindowTests.deliveredFiles.append(contentsOf: urls)
     }
 }

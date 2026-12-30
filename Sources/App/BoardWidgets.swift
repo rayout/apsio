@@ -52,7 +52,27 @@ struct BoardWidgets: View {
         widgetView(widget)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if session.preferences.elements.cards { cardBackground(widget) }
+                if session.preferences.elements.cards {
+                    if session.preferences.liquidGlass {
+                        GlassSurface(tint: session.tint, radius: 18)
+                    } else { cardBackground(widget) }
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if session.editingLayout && session.canEditSurface {
+                    HStack(spacing: 1) {
+                        if page.widgets.first != widget {
+                            layoutButton("chevron.left", .shiftLeft) { session.nudgeBoard(-1, widget: widget) }
+                        }
+                        if page.widgets.last != widget {
+                            layoutButton("chevron.right", .shiftRight) { session.nudgeBoard(1, widget: widget) }
+                        }
+                        layoutButton("minus", .boardHideWidget) { session.toggleWidget(widget) }
+                    }
+                    .background(Theme.panel, in: Capsule())
+                    .overlay(Capsule().strokeBorder(session.tint.opacity(0.6)).allowsHitTesting(false))
+                    .offset(y: -5)
+                }
             }
             .contentShape(Rectangle())
             .contextMenu {
@@ -74,6 +94,13 @@ struct BoardWidgets: View {
                     Button(session.t(.boardHideWidget)) { session.toggleWidget(widget) }
                 }
             }
+    }
+
+    private func layoutButton(_ symbol: String, _ key: Phrase, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .bold)).foregroundStyle(session.tint)
+                .frame(width: 24, height: 24)
+        }.buttonStyle(Press(radius: 12)).help(session.t(key)).accessibilityLabel(session.t(key))
     }
 
     // Keep controls, popovers and hit regions identical with or without cards.

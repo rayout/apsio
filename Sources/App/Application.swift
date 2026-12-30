@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Carbon.HIToolbox
+import ApplicationServices
 
 @main
 struct Apsio {
@@ -18,6 +19,27 @@ final class LauncherWindow: NSWindow {
     let pointer = GridPointer()
     private var pageScroll = PageScroll()
     private var typedSearchRequest: Int?
+    private var optionTask: Task<Void, Never>?
+
+    func endLayoutEditing() {
+        optionTask?.cancel()
+        optionTask = nil
+        if session?.optionHeld == true { session.optionHeld = false }
+    }
+
+    private func optionChanged(_ flags: NSEvent.ModifierFlags) {
+        endLayoutEditing()
+        guard flags.intersection([.command, .option, .control, .shift]) == .option,
+              session.preferences.optionEditing, !session.readOnly, !session.modal,
+              !session.searching, !pointer.tracking else { return }
+        // Ignore quick modifier taps and the start of ⌥← / ⌥→.
+        optionTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            guard let self, self.isVisible, !self.session.modal, !self.session.readOnly,
+                  self.session.preferences.optionEditing else { return }
+            self.session.optionHeld = true
+        }
+    }
 
     @discardableResult
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
@@ -104,6 +126,11 @@ final class LauncherWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         guard event.window === self, NSApp.modalWindow == nil, attachedSheet == nil
         else { return super.sendEvent(event) }
+        if event.type == .flagsChanged { optionChanged(event.modifierFlags) }
+        if optionTask != nil && (event.type == .keyDown ||
+           (event.type == .leftMouseDown && !event.modifierFlags.contains(.option))) {
+            endLayoutEditing()
+        }
         if consumeShortcut(event) { return }
         // AppKit numbers the middle button 2, then Back and Forward 3 and 4.
         // Handle the down event only, scoped to this window.
@@ -241,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var pendingReopen: ContinuousClock.Instant?
     private var requestedFocus = false
     private var restoreFullscreen = false
+    private var pendingProfile: URL?
     private let enabledKey = "useGlobalShortcut"
     #if WINDOW_TESTS
     private let defaults = WindowTests.defaults
@@ -252,10 +280,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) lazy var updates = UpdateChecker(defaults: defaults)
     #endif
 
+    func application(_ application: NSApplication, open urls: [URL]) {
+        #if WINDOW_TESTS
+        if urls.allSatisfy(\.isFileURL) {
+            WindowTests.deliveredFiles.append(contentsOf: urls)
+            return
+        }
+        #endif
+        // Only previously enabled, local profile links may change selection.
+        guard urls.count == 1, let url = urls.first, LayoutProfile.token(url) != nil else { return }
+        guard let session else { pendingProfile = url; return }
+        session.activateProfileLink(url)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A hardware key can still point at an earlier copy after installation.
         // Let the owner handle a normal reopen before touching the shared layout.
         guard let owner = runningCopy(), let target = owner.bundleURL else { startLauncher(); return }
+        if let pendingProfile {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            config.addsToRecentItems = false
+            NSWorkspace.shared.open([pendingProfile], withApplicationAt: target, configuration: config) { _, _ in
+                Task { @MainActor in NSApp.terminate(nil) }
+            }
+            return
+        }
         let options = NSWorkspace.OpenConfiguration()
         options.activates = true
         options.createsNewApplicationInstance = false
@@ -288,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func startLauncher() {
         #if WINDOW_TESTS
-        if CommandLine.arguments.contains("--relay-check") { exit(2) }
+        if CommandLine.arguments.contains("--relay-check") || CommandLine.arguments.contains("--no-new-fixture") { exit(2) }
         let store = WindowTests.store
         let cache = CatalogCache(directory: store.directory.appendingPathComponent("Cache"))
         let discover: @Sendable () -> [Installed] = { WindowTests.catalog }
@@ -300,7 +350,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // Check for a usable preview only after routing duplicate instances.
         // A missing or invalid cache takes the ordinary full scan path.
         let scan = Task.detached(priority: .userInitiated) {
-            cache.start(in: store, scan: discover)
+            let library = try? ProfileLibrary.read(from: store)
+            let selected = ProfileLibrary.destination(library?.selected ?? LayoutProfile.primary, root: store)
+            return (cache.start(in: selected, scan: discover), library)
         }
         let preferences = Preferences(from: defaults)
         let window = LauncherWindow(contentRect: NSRect(x: 0, y: 0, width: Theme.width, height: Theme.height),
@@ -317,14 +369,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.isRestorable = false
         window.animationBehavior = .none
         Task { @MainActor in
-            let start = await scan.value
+            let (start, library) = await scan.value
             #if WINDOW_TESTS
             let open: Session.Opener = WindowTests.open
             #else
             let open: Session.Opener = SystemActions.open
             #endif
             session = Session(store: store, catalog: start.apps, preferences: preferences,
-                              cache: cache, previewLayout: start.previewLayout, open: open)
+                              cache: cache, previewLayout: start.previewLayout, library: library, open: open)
             session.rescan = discover
             finishLauncher(window: window, preferences: preferences)
         }
@@ -341,7 +393,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         window.session = session
         window.delegate = self
         applyIconMode(preferences.desktop.icons)
+        session.defersProfileChange = { [weak window] in
+            window?.attachedSheet != nil || window?.pointer.tracking == true
+        }
         session.hide = { [weak self] in
+            self?.window.endLayoutEditing()
+            self?.session.rememberDismissal()
             self?.session.dismissCalendar.send()
             self?.window.orderOut(nil)
             self?.content.scheduleTrim()
@@ -377,6 +434,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         #if !WINDOW_TESTS
         session.openDocuments = { urls, item, done in SystemActions.launch(urls, using: item, completion: done) }
+        session.quickAccess = { AXIsProcessTrusted() }
+        session.runAction = { action, app, done in SystemActions.run(action, in: app, completion: done) }
         session.openWebsite = { NSWorkspace.shared.open($0) }
         session.openFolder = { NSWorkspace.shared.open($0) }
         #endif
@@ -415,7 +474,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         #endif
         // A background relaunch must not take keyboard focus from another app.
         restoreFullscreen = preferences.fullscreen
-        if !CommandLine.arguments.contains("--start-hidden") { show() }
+        if let pendingProfile {
+            session.activateProfileLink(pendingProfile)
+            self.pendingProfile = nil
+        } else if !CommandLine.arguments.contains("--start-hidden") { show() }
         trackpad.setEnabled(preferences.trackpadEnabled)
         updates.setAutomatic(preferences.automaticUpdateChecks)
         #if !WINDOW_TESTS
@@ -431,6 +493,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) { session.preferences.fullscreen = false }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { session.preferences.fullscreen = true }
     func windowWillClose(_ notification: Notification) {
+        window.endLayoutEditing()
+        session.rememberDismissal()
         session.dismissCalendar.send()
         window.pointer.cancel(session)
         if session.showingSettings { session.toggleSettings() }
@@ -438,7 +502,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func windowWillMiniaturize(_ notification: Notification) { session.dismissCalendar.send() }
+    func windowDidEndSheet(_ notification: Notification) {
+        // A file picker may hand off directly to a restore confirmation sheet.
+        // Apply the link only once both operations have finished.
+        if session?.deferredProfileLink != nil {
+            Task { @MainActor [weak self] in self?.session.applyDeferredProfile() }
+        }
+    }
     func applicationDidHide(_ notification: Notification) {
+        session?.rememberDismissal()
         session?.dismissCalendar.send()
         content?.scheduleTrim()
     }
@@ -544,6 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationWillResignActive(_ notification: Notification) {
+        window?.endLayoutEditing()
         pendingReopen = nil
         requestedFocus = false
         if let window, window.pointer.tracking { window.pointer.cancel(session) }
@@ -575,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func show() {
-        if !session.modal { session.reset(checkForUpdates: true) }
+        if !session.modal { session.reopen() }
         presentWindow()
     }
 
@@ -639,7 +712,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         else { session.createFolder() }
     }
     @objc private func boards() { session.go(Session.boards) }
-    @objc private func focusSearch() { session.focusRequest += 1 }
+    @objc private func focusSearch() {
+        if session.folderPanel { session.expandedFolder = session.group }
+        session.focusRequest += 1
+    }
     @objc private func rescan() { Icons.clear(); session.refresh() }
     @objc private func home() { session.go(Layout.home) }
     @objc private func allApps() { session.go(Session.all) }

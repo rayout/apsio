@@ -31,7 +31,7 @@ The button is available for about an hour after a blocked attempt. If it has exp
 - Drag an icon to a tile’s edge to move it. Leave an empty cell between groups or add a new page and give it a name.
 - **Rarely Used → Suggestions** lists apps last opened at least 30, 60 or 90 days ago. Running apps, favorites, recent additions and apps with unknown usage dates stay out. Nothing moves automatically. Drop an icon on **Rarely Used** to move it to the **Manual** list. Search still finds it.
 - **New Apps** shows apps added in the last 7, 14 or 30 days, newest first. Moving or updating a known app keeps its original date. Use ⌘R to rescan immediately.
-- Drop a local document onto an app to open it there. The receiving app decides which formats it supports.
+- Drag one or more local documents, summon Apsio with your shortcut and release on an app in the grid, a group, Favorites or Recents. The receiving app decides which formats it supports. Folders, executables and app bundles are excluded.
 - Choose **Export Layout** from the ••• menu to keep a backup. Imports require confirmation and can be undone.
 
 The screenshots use a sample layout with built-in Mac apps. Your grid starts with the apps on your Mac.
@@ -47,6 +47,24 @@ The grid hides when you switch to another app and as soon as Apsio sends a launc
 Click anywhere on the back arrow or the folder title to go up one level. When you open an editor, you can start typing immediately. Press Esc to cancel.
 
 Use the side buttons on your mouse to go back and forward through nested folders. Apsio restores the page and selection. Back on Home leaves the window open. Opening another folder starts a new path. Mouse utilities can also send **⌘[** and **⌘]**.
+
+### Folders, labels and quick return
+
+Open **Settings → Appearance → Behavior**. The first two options preserve the familiar layout until you change them.
+
+- **Smart labels** keeps folder names visible. Point at an app or select it with the keyboard to see its name. Search and layout editing show labels immediately. You can also show every label or hide them all.
+- **Folders over the grid** opens a folder of up to nine slots without dividers in a small panel. Click outside it, use the title or press Esc to return. The expand button switches to the full grid.
+- **Liquid Glass** uses system glass on macOS 26 and later, with a material fallback on earlier systems. Reduce Transparency takes priority.
+- Hold **⌥** briefly to reveal editing controls. Select an icon to move it with the arrows. Release ⌥ to hide the controls. You can disable this in Behavior.
+- **Quick return** keeps the page and folder for 10 seconds after dismissal. Choose Off, 10, 30 or 60 seconds. A successful launch, an active search or a restart starts a fresh visit.
+
+### Grid widgets and profiles
+
+Choose **Home → + → Grid widgets** to place a calendar (2×2), a short note (2×1) or startup disk free space (1×1). Hold ⌥ and drag the four-arrow handle. Right-click for page moves and removal. In dense layouts the calendar shows a date that opens the month. Turning widgets off frees their slots and keeps their contents.
+
+In **Settings → Grid → Profiles**, create a copy of the active layout or start with a clean grid. Switch from **••• → Profiles**. Each profile has its own folders, aliases, favorites, widgets, groups and boards. App usage and preferences are shared. Switching clears undo history. Only inactive custom profiles can be moved to the Trash.
+
+To pair a profile with a Focus, enable its **Shortcuts link**, then copy the link. On macOS versions offering Focus automations in Shortcuts, create a trigger for entering that Focus and use **Open URLs** with the link. To switch back, repeat for leaving the Focus with the other profile's link. Turning off the link revokes it. Apsio does not read Focus settings. Keep links private because anyone with one can request that local layout.
 
 ### Search and Recents
 
@@ -65,6 +83,10 @@ Drag a pinned icon left or right to reorder it. Drop it on the grid to remove th
 On Home, **Favorites** and **Recents** share one bar. In Standard or Compact, click **+ Add App** on the left, search and press Return to pin the first match without launching it. Once you have a favorite, use **+** beside the icons. In Minimal, click the star beside the icons. The main **Add → Add to Favorites** menu and the context menu on an app work too.
 
 **Recents** shows up to four distinct apps opened successfully through Apsio, newest first. In Standard and Compact, built-in Mac apps fill unused spots under **Suggestions**. They never count as launches until you open them. Both lists on the right exclude favorites and apps in Rarely Used. Disable **Settings → Grid → Show recent apps** to hide both lists and keep your favorites, grid and saved history.
+
+Right-click an app and choose **Quick actions → Search aliases…** to add up to 12 alternative names separated by commas. Try `browser` for Safari or `console` for DropTerm. Your names also work with wrong-keyboard-layout correction.
+
+The context menu can open a Terminal session, a blank Mail draft, the Finder home directory or a private window in Safari, Chrome, Edge, Brave and Firefox. The browser command requires Accessibility permission and a recognized, enabled File menu item. Apsio uses the matching browser menu only when you choose that command. Other commands need no Accessibility permission.
 
 ### Dividers
 
@@ -195,7 +217,7 @@ Apsio accepts PNG, JPEG, HEIC, TIFF, WebP and GIF images up to 32 MB and 100 meg
 
 Your layout lives in `~/Library/Application Support/Apsio/layout.json`. A separate `app-dates.json` keeps the bundle ID, date added when available, last successful launch through Apsio and the local path of that copy. This lets Recents distinguish copies of the same app. Opting into launch frequency adds individual launch times to this cache. Entries older than 30 days are removed when the cache is updated. Suggestions also use the last-used date macOS reports. Apsio checks whether a candidate is running without monitoring windows. Dates stay on this Mac and are excluded from layout exports. Preferences are stored separately in UserDefaults. Apsio leaves the original bundles in place. Spotlight search, ⌘Space and Show Desktop remain available. Only the optional trackpad feature can temporarily disable the system Apps pinch. It has no accounts, analytics, or cloud sync.
 
-Home additions use `home.json` and optional boards use `boards.json` next to the grid file. Notes, URLs and website icons stay out of layout exports. Back up these files separately. Anyone with access to them can read the notes and addresses. You can attach a local image to a site. Other site icons start as letters. **Get Site Icon** explicitly requests `/favicon.ico` from the HTTPS origin only, without the page path, query, cookies or redirects. The site sees your IP address. Saved icons work offline.
+Home additions use `home.json` and optional boards use `boards.json` next to the grid file. Layout exports include aliases and widget positions. Note text, site addresses, site icons and profile links stay local. The main layout stays in its original location. Additional layouts use `Profiles/<UUID>/` and the local registry is `profiles.json`. To preserve every profile and its notes, keep the full Apsio Application Support directory private. Anyone with access to them can read the notes and addresses. You can attach a local image to a site. Other site icons start as letters. **Get Site Icon** explicitly requests `/favicon.ico` from the HTTPS origin only, without the page path, query, cookies or redirects. The site sees your IP address. Saved icons work offline.
 
 ## Build from source
 
@@ -221,6 +243,8 @@ Once that directory exists, the build stops if it cannot use the pinned identity
 Run `./build.sh --dmg` on macOS to create `Apsio-0.8.3-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
+
+Run `./test.sh --workspace` for grid placement, aliases, profile persistence, link revocation and action routing. Run `./test.sh --workspace-window` for a background AppKit fixture with its own URL scheme, preferences and documents. It captures the app's own views in `.build/Workspace*.png`.
 
 Run `./test.sh --status-menu-window` on an idle Mac to check menu actions with both icons hidden. With existing Accessibility access the test uses a separate client. Otherwise it checks the action inside the test app without requesting permission.
 

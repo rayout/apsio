@@ -17,6 +17,8 @@ struct Layout: Codable, Equatable {
     static let backupByteLimit = 16_000_000
     private(set) var version = 1
     private(set) var favorites: [String]?
+    private(set) var aliases: [String: [String]]?
+    var gridWidgets: [GridWidget]?
     private(set) var pages: [Int: String]?
     // Row captions are independent of app IDs and slots, including on restore.
     // An absolute row can move to another page when the grid height changes.
@@ -82,6 +84,7 @@ struct Layout: Codable, Equatable {
             next[app.id] = app.bundle
         }
         favorites = favorites?.compactMap { destinations[$0] }
+        remapAliases(destinations, keepingUnknown: false)
         identifiers = next
     }
 
@@ -95,6 +98,13 @@ struct Layout: Codable, Equatable {
         guard Set(pinned).count == pinned.count, pinned.allSatisfy({ identifiers[$0] != nil }),
               (styles ?? [:]).allSatisfy({ titles[$0.key] != nil && $0.value.valid }),
               (pages ?? [:]).allSatisfy({ (0..<1000).contains($0.key) && !$0.value.isEmpty && $0.value.count <= 50 })
+        else { throw error }
+        let widgets = gridWidgets ?? []
+        guard widgets.count <= GridWidget.limit, Set(widgets.map(\.id)).count == widgets.count,
+              widgets.allSatisfy(\.valid),
+              (aliases ?? [:]).allSatisfy({ id, names in
+                  identifiers[id] != nil && names.count <= 12 && names.allSatisfy(Self.validAlias)
+              })
         else { throw error }
         for (group, captions) in rowTitles ?? [:] {
             guard contents[group] != nil, captions.allSatisfy({ row, name in
@@ -322,6 +332,7 @@ extension Layout {
     private mutating func remap(_ mapping: [String: String]) {
         contents = contents.mapValues { $0.map { mapping[$0] ?? $0 } }
         favorites = favorites?.map { mapping[$0] ?? $0 }
+        remapAliases(mapping, keepingUnknown: true)
         var result: [String: String] = [:]
         for (id, bundle) in identifiers { result[mapping[id] ?? id] = bundle }
         identifiers = result
@@ -331,6 +342,13 @@ extension Layout {
     func backup() throws -> Data {
         try validate()
         var copy = self
+        // A portable layout can be shared. Keep the note's location and
+        // identifier, but keep its contents on this Mac like the board notes.
+        copy.gridWidgets = gridWidgets?.map { tile in
+            var value = tile
+            value.note = ""
+            return value
+        }
         var mapping: [String: String] = [:]
         for (index, id) in identifiers.keys.sorted().enumerated() {
             mapping[id] = "app:portable-\(index)"
@@ -362,5 +380,69 @@ extension Layout {
         value.reconcile(apps)
         try value.validate()
         return value
+    }
+}
+
+extension Layout {
+    static func validAlias(_ text: String) -> Bool {
+        !text.isEmpty && text.count <= 50 && text.rangeOfCharacter(from: .controlCharacters) == nil &&
+            text.rangeOfCharacter(from: .newlines) == nil && !text.contains(",")
+    }
+
+    mutating func setAliases(_ text: String, for id: String) throws {
+        guard identifiers[id] != nil else { throw Issue(.layoutChanged) }
+        var seen = Set<String>()
+        let values = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        guard values.count <= 12 && values.allSatisfy(Self.validAlias) else { throw Issue(.aliasLimit) }
+        var result = aliases ?? [:]
+        result[id] = values.isEmpty ? nil : values
+        aliases = result.isEmpty ? nil : result
+    }
+
+    private mutating func remapAliases(_ mapping: [String: String], keepingUnknown: Bool) {
+        guard let existing = aliases else { return }
+        var result: [String: [String]] = [:]
+        for (key, names) in existing {
+            if let destination = mapping[key] { result[destination] = names }
+            else if keepingUnknown { result[key] = names }
+        }
+        aliases = result.isEmpty ? nil : result
+    }
+}
+
+/// Independent of app IDs and real gaps. A cell coordinate belongs to one
+/// Home page. Resizing changes only the projection, never the saved anchor.
+struct GridWidget: Identifiable, Codable, Equatable {
+    enum Kind: String, Codable, CaseIterable {
+        case calendar, note, disk
+        var width: Int { self == .disk ? 1 : 2 }
+        var height: Int { self == .calendar ? 2 : 1 }
+        var title: Phrase {
+            switch self {
+            case .calendar: return .tileCalendar
+            case .note: return .tileNote
+            case .disk: return .tileDisk
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .calendar: return "calendar"
+            case .note: return "note.text"
+            case .disk: return "internaldrive"
+            }
+        }
+        var dimensions: String { "\(width)×\(height)" }
+    }
+    static let limit = 128
+    var id = UUID()
+    var kind: Kind
+    var page: Int
+    var row: Int
+    var column: Int
+    var note = ""
+    var valid: Bool {
+        (0..<1000).contains(page) && (0..<6).contains(row) && (0..<10).contains(column) &&
+            note.count <= 280 && (kind == .note || note.isEmpty)
     }
 }

@@ -17,6 +17,18 @@ struct WindowModePicker: View {
             HStack {
                 Label(session.t(.windowView), systemImage: "macwindow").fontWeight(.medium)
                 Spacer()
+                Button { session.pane = .interactionOptions } label: {
+                    HStack(spacing: 5) {
+                        Text(session.t(.interactionOptions))
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(session.tint)
+                    .padding(.horizontal, 8).frame(height: 26)
+                }
+                .buttonStyle(Press(fill: session.tint.opacity(0.08), radius: 8))
+                #if WINDOW_TESTS
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.interactionButton = $0 }
+                #endif
                 Button { session.pane = .viewOptions } label: {
                     HStack(spacing: 5) {
                         Text(session.t(.viewElements))

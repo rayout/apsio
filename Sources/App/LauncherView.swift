@@ -17,33 +17,45 @@ struct LauncherView: View {
         return !(session.atHome || session.onBoard) || session.boardIssue == nil
     }
 
+    private var gridSurface: some View {
+        VStack(spacing: 0) {
+            toolbar.frame(height: appsOnly ? 40 : (compact ? 54 : 71))
+            if !compact { navigation.frame(height: 51) }
+            if !session.searching && (session.rareSection || session.group == Session.recent) {
+                SmartBar(session: session).frame(height: 40)
+            }
+            if session.showsQuickStrip {
+                QuickStrip(session: session).frame(height: compact ? 42 : 46)
+            }
+            Color.clear.frame(height: compact ? 5 : 9)
+            if session.onBoard {
+                BoardView(session: session)
+            } else {
+                ApplicationGrid(session: session, pointer: sessionPointer)
+            }
+            if centeredPages {
+                pageIndicator.frame(height: 30)
+            } else if session.onBoard && session.notice == nil {
+                BoardFooter(session: session).frame(height: compact ? 42 : 55)
+            } else {
+                footer.frame(height: compact ? 42 : 55)
+            }
+        }
+        .padding(.horizontal, 32)
+    }
+
     var body: some View {
         ZStack {
-            NightSky().opacity(session.preferences.desktop.opacity)
-            VStack(spacing: 0) {
-                toolbar.frame(height: appsOnly ? 40 : (compact ? 54 : 71))
-                if !compact { navigation.frame(height: 51) }
-                if !session.searching && (session.rareSection || session.group == Session.recent) {
-                    SmartBar(session: session).frame(height: 40)
-                }
-                if session.showsQuickStrip {
-                    QuickStrip(session: session).frame(height: compact ? 42 : 46)
-                }
-                Color.clear.frame(height: compact ? 5 : 9)
-                if session.onBoard {
-                    BoardView(session: session)
+            LauncherBackdrop(session: session)
+            Group {
+                if session.folderPanel {
+                    FolderPanel(session: session, pointer: sessionPointer) { actionsMenu }.transition(panelTransition)
                 } else {
-                    ApplicationGrid(session: session, pointer: sessionPointer)
-                }
-                if centeredPages {
-                    pageIndicator.frame(height: 30)
-                } else if session.onBoard {
-                    BoardFooter(session: session).frame(height: compact ? 42 : 55)
-                } else {
-                    footer.frame(height: compact ? 42 : 55)
+                    gridSurface
                 }
             }
-            .padding(.horizontal, 32)
+            .animation(session.preferences.motion.animation(.folders, reduceMotion: reduceMotion),
+                       value: session.folderPanel)
             .disabled(session.modal)
             .accessibilityHidden(session.modal)
             DragPreview(pointer: sessionPointer, session: session)
@@ -77,7 +89,11 @@ struct LauncherView: View {
             if !focused { sessionPointer.editingSearch = false }
         }
         .onChange(of: session.group) { _, _ in searching = false }
-        .onChange(of: session.modal) { _, presented in if presented && searching { searching = false } }
+        .onChange(of: session.modal) { _, presented in
+            if presented && searching { searching = false }
+            if !presented { session.applyDeferredProfile() }
+        }
+        .onChange(of: session.hovering) { _, target in if target == nil { session.applyDeferredProfile() } }
     }
 
     private var panelTransition: AnyTransition {
@@ -98,11 +114,16 @@ struct LauncherView: View {
                 }
                 Spacer()
                 if compact && (!simplified || session.searching) { compactContext }
-                if !appsOnly && (!simplified || !session.searching) { addControl }
+                if !appsOnly && !session.editingLayout && (!simplified || !session.searching) { addControl }
                 if !simplified { settingsButton }
                 actionsMenu
             }
-            searchField
+            searchField.opacity(session.editingLayout ? 0 : 1)
+                .allowsHitTesting(!session.editingLayout)
+                .accessibilityHidden(session.editingLayout)
+            if session.editingLayout {
+                LayoutTools(session: session, cursor: session.cursor)
+            }
         }
         .padding(.top, compact ? 1 : 5)
     }
@@ -127,7 +148,11 @@ struct LauncherView: View {
             .padding(.horizontal, 13)
             .frame(width: compact ? 286 : 320, height: compact ? 32 : 36)
             .background {
-                Capsule().fill(Theme.input).onTapGesture { searching = true }
+                Group {
+                    if session.preferences.liquidGlass {
+                        GlassSurface(tint: session.tint, radius: compact ? 16 : 18)
+                    } else { Capsule().fill(Theme.input) }
+                }.contentShape(Capsule()).onTapGesture { searching = true }
             }
             .overlay(Capsule().strokeBorder(searching ? session.tint.opacity(0.55) : Theme.line).allowsHitTesting(false))
             .opacity(visible ? 1 : 0)
@@ -208,6 +233,7 @@ struct LauncherView: View {
     private var actionsMenu: some View {
         Menu {
             if simplified { simpleCommands }
+            ProfileMenu(session: session)
             if session.atHome {
                 Menu {
                     PopularityMenu(session: session).pickerStyle(.inline)
@@ -220,7 +246,7 @@ struct LauncherView: View {
             Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)
             if !session.onBoard {
                 if !session.atHome { DividerCommand(session: session) }
-                if session.canArrange && session.items.contains(where: Layout.isGap) {
+                if session.canArrange && session.children(session.group).contains(where: Layout.isGap) {
                     Button(session.t(.compact)) { session.pack() }
                 }
                 Divider()
@@ -615,9 +641,15 @@ struct LauncherView: View {
             } else if let notice = session.notice, session.editing == nil {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(session.tint)
                 Text(session.t(notice.key, notice.context)).foregroundStyle(session.tint).lineLimit(2)
-                if notice.key.isShortcutIssue {
+                if notice.key == .accessRequired {
+                    Button(session.t(.settings), action: SystemActions.openAccessibility)
+                        .buttonStyle(.plain).fontWeight(.semibold)
+                    Button(session.t(.close)) { session.notice = nil }.buttonStyle(.plain)
+                } else if notice.key.isShortcutIssue {
                     Button(session.t(.settings)) { session.pane = .general; session.toggleSettings() }
                         .buttonStyle(.plain).fontWeight(.semibold)
+                } else if [.actionFailed, .tileNoSpace, .profileError, .profileNameError].contains(notice.key) {
+                    Button(session.t(.close)) { session.notice = nil }.buttonStyle(.plain)
                 } else {
                     Button(session.t(.refresh)) { session.refresh() }.buttonStyle(.plain).fontWeight(.semibold)
                 }
@@ -954,6 +986,7 @@ private struct QuickStrip: View {
             .buttonStyle(Press())
             .help(pinned && !session.readOnly ? label + " · " + session.t(.pinMoveHint) : label)
             .accessibilityLabel(label)
+            .modifier(DocumentTarget(session: session, id: id, acceptsPins: pinned))
             .opacity(pinned && session.movingFavorite == id ? 0.30 : 1)
             .overlay {
                 if pinned, case .moveFavorite(let anchor, let after) = session.hovering, anchor == id {
@@ -963,6 +996,7 @@ private struct QuickStrip: View {
                 }
             }
             .contextMenu {
+                AppCommands(session: session, app: app)
                 Button(session.t(.locate)) { session.locate(id) }
                 if !session.readOnly {
                     if pinned, let index = session.favoriteIDs.firstIndex(of: id) {

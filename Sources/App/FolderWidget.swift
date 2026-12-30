@@ -151,7 +151,7 @@ struct FolderWidget: View {
             guard !session.modal, session.presentation == presentation, let current = session.surfacePage,
                   current.id == page.id, current.widgets.contains(.folders), current.folderURLs[slot] == url,
                   NSApp.keyWindow?.isVisible == true else { return }
-            if let target, session.openFolder(target) { session.hide() }
+            if let target, session.openFolder(target) { session.hide(); session.reset() }
             else { unavailable = true }
         }
     }

@@ -14,13 +14,15 @@ struct BoardAddMenu: View {
                 Label(session.t(.favorite), systemImage: "star")
             }
             Divider()
+            GridWidgetMenu(session: session)
             if session.preferences.hideHomeExtras {
                 Button(session.t(.homeShow)) { session.preferences.hideHomeExtras = false }
             } else if session.homeState == nil {
                 Button(session.t(.tryAgain), action: session.loadHome)
             } else {
                 addItems
-                if session.homeState?.book.pages.contains(where: \.hasHomeContent) == true {
+                if session.homeState?.book.pages.contains(where: \.hasHomeContent) == true ||
+                    session.layout.gridWidgets?.isEmpty == false {
                     Divider()
                     Button(session.t(.homeHide)) { session.preferences.hideHomeExtras = true }
                 }

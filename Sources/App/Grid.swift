@@ -23,6 +23,20 @@ private struct PageAreas: PreferenceKey {
     }
 }
 
+struct WidgetGrip: Equatable {
+    let frame: CGRect
+    let widget: GridWidget
+    let cell: CGFloat
+    let tops: [CGFloat]
+}
+
+struct WidgetGrips: PreferenceKey {
+    static let defaultValue: [UUID: WidgetGrip] = [:]
+    static func reduce(value: inout [UUID: WidgetGrip], nextValue: () -> [UUID: WidgetGrip]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 extension View {
     func pageScrollArea(_ id: UUID, in viewport: CGRect) -> some View {
         background(GeometryReader { proxy in
@@ -47,6 +61,8 @@ extension View {
 
     func gridSurface(_ pointer: GridPointer) -> some View {
         coordinateSpace(name: "ApsioGrid")
+            .environmentObject(pointer)
+            .onPreferenceChange(WidgetGrips.self) { pointer.grips = $0 }
             .onPreferenceChange(TileFrames.self) { pointer.frames = $0 }
             .onPreferenceChange(ShortcutFrames.self) { pointer.shortcutFrames = $0 }
             .onPreferenceChange(PageAreas.self) { pointer.scrollAreas = $0 }
@@ -59,15 +75,24 @@ final class GridPointer: ObservableObject {
     var frames: [Destination: CGRect] = [:]
     var shortcutFrames: [String: CGRect] = [:]
     var scrollAreas: [UUID: PageScrollArea] = [:]
+    var grips: [UUID: WidgetGrip] = [:]
+    private var widgetPress: (grip: WidgetGrip, origin: CGPoint)?
+    @Published private(set) var widgetOffset: (id: UUID, shift: CGSize)?
+    var folderFrame = CGRect.null
     var searchFrame = CGRect.null
     var editingSearch = false
     private enum Source { case grid, recent, favorite }
     private var press: (id: String, origin: CGPoint, flags: NSEvent.ModifierFlags, source: Source)?
     @Published private(set) var preview: (id: String, point: CGPoint, count: Int)?
-    var tracking: Bool { press != nil }
+    var tracking: Bool { press != nil || widgetPress != nil }
 
     func cancel(_ session: Session) {
         press = nil
+        widgetPress = nil
+        if session.deferredProfileLink != nil {
+            Task { @MainActor [weak session] in session?.applyDeferredProfile() }
+        }
+        if widgetOffset != nil { widgetOffset = nil }
         if preview != nil { preview = nil }
         if session.hovering != nil { session.hovering = nil }
         if session.offeringFavorites { session.offeringFavorites = false }
@@ -142,6 +167,18 @@ final class GridPointer: ObservableObject {
             // A second click in an already focused editor does not change FocusState.
             editingSearch = !session.modal && searchFrame.contains(p)
             guard !event.modifierFlags.contains(.control), !session.modal, !session.onBoard else { return false }
+            if session.atHome, !session.readOnly, let grip = grips.values.first(where: { $0.frame.contains(p) }) {
+                widgetPress = (grip, p)
+                return true
+            }
+            if session.folderPanel, !folderFrame.isNull, !folderFrame.contains(p),
+               p.y > 32 || p.x > 82 {
+                // Consume the down event before the grid reappears. A click
+                // outside the panel must never open the application behind it.
+                cancel(session)
+                session.back()
+                return true
+            }
             if session.showsQuickStrip && session.preferences.elements.favorites && !session.readOnly,
                let id = shortcutFrames.first(where: { $0.value.contains(p) })?.key {
                 if session.favoriteIDs.contains(id) && frames[.favorites]?.contains(p) == true {
@@ -159,7 +196,26 @@ final class GridPointer: ObservableObject {
             press = (id, p, event.modifierFlags, .grid)
             return true
         }
-        guard let press, event.type == .leftMouseDragged || event.type == .leftMouseUp else { return false }
+        guard event.type == .leftMouseDragged || event.type == .leftMouseUp else { return false }
+        if let (grip, start) = widgetPress {
+            let widget = grip.widget
+            let shift = CGSize(width: p.x - start.x, height: p.y - start.y)
+            if event.type == .leftMouseDragged {
+                widgetOffset = (widget.id, shift)
+            } else {
+                cancel(session)
+                let expectedY = grip.tops[widget.row] + shift.height
+                let destination = grip.tops.indices.min {
+                    abs(grip.tops[$0] - expectedY) < abs(grip.tops[$1] - expectedY)
+                } ?? widget.row
+                let step = Int((shift.width / max(grip.cell, 1)).rounded())
+                guard session.page == widget.page, destination != widget.row || step != 0,
+                      event.window?.contentView?.bounds.contains(event.locationInWindow) == true else { return true }
+                session.moveGridWidget(widget.id, to: widget.page, row: destination, column: widget.column + step)
+            }
+            return true
+        }
+        guard let press else { return false }
         let moved = preview != nil || hypot(p.x - press.origin.x, p.y - press.origin.y) > 5
         if moved && preview == nil && !session.readOnly {
             let ids = press.source == .grid ? session.batch(press.id) : [press.id]
@@ -184,7 +240,9 @@ final class GridPointer: ObservableObject {
                 }
             } else if let destination { session.drop(press.id, on: destination) }
             else if !moved && frames[.center(press.id)]?.contains(p) == true {
-                if press.flags.contains(.command) || press.flags.contains(.shift) {
+                if session.editingLayout && press.flags.contains(.option) {
+                    session.selectForEditing(press.id)
+                } else if press.flags.contains(.command) || press.flags.contains(.shift) {
                     session.mark(press.id, range: press.flags.contains(.shift))
                 } else if !session.marked.isEmpty { session.mark(press.id) }
                 else { session.activate(press.id) }
@@ -264,7 +322,7 @@ private struct RowCaption: View {
             Capsule().fill(session.tint).frame(width: 14, height: 3)
             Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
             Rectangle().fill(Theme.line).frame(height: 1)
-            if hovered && session.canArrange {
+            if (hovered || session.editingLayout) && session.canArrange {
                 Image(systemName: "pencil").font(.system(size: 12)).foregroundStyle(session.tint)
             }
         }
@@ -304,6 +362,20 @@ struct GridScreen: Equatable, Identifiable {
     let items: [String]
     let dividers: [Int: String]
     let home: BoardPage?
+    let widgets: [GridWidget]
+    let covered: Set<Int>
+
+    func dividerSpan(above row: Int, columns: Int) -> Range<Int> {
+        let crossing = widgets.filter { $0.row < row && row < $0.row + $0.kind.height }
+        guard !crossing.isEmpty else { return 0..<columns }
+        var best = 0..<0
+        var start = 0
+        for tile in crossing.sorted(by: { $0.column < $1.column }) {
+            if tile.column - start > best.count { best = start..<tile.column }
+            start = tile.column + tile.kind.width
+        }
+        return columns - start > best.count ? start..<columns : best
+    }
 
     @MainActor init(_ session: Session) {
         id = ID(group: session.group, number: session.page)
@@ -312,6 +384,18 @@ struct GridScreen: Equatable, Identifiable {
         items = session.grid
         dividers = session.pageDividers
         home = session.visibleHomePage
+        let placed = session.pageWidgets
+        widgets = placed
+        let columns = session.columns
+        var blocked = Set<Int>()
+        for tile in placed {
+            for row in tile.row..<(tile.row + tile.kind.height) {
+                for column in tile.column..<(tile.column + tile.kind.width) {
+                    blocked.insert(row * columns + column)
+                }
+            }
+        }
+        covered = blocked
     }
 }
 
@@ -427,6 +511,7 @@ struct GridPage: View {
         let rows = GridRows(height: bounds.height, rows: session.rows, dividers: screen.dividers)
         var targets: [Destination: CGRect] = [:]
         for index in 0..<session.pageSize {
+            if screen.covered.contains(index) { continue }
             let item = screen.items.indices.contains(index) ? screen.items[index] : ""
             let target: Destination = item.isEmpty || Layout.isGap(item)
                 ? .slot(screen.id.number * session.pageSize + index) : .center(item)
@@ -448,20 +533,27 @@ struct GridPage: View {
             ZStack {
                 ForEach(dividers.keys.sorted(), id: \.self) { row in
                     if let title = dividers[row] {
+                        let span = screen.dividerSpan(above: row, columns: session.columns)
                         RowCaption(session: session, localRow: row, title: title)
-                            .frame(width: max(1, proxy.size.width - 12), height: GridRows.caption)
-                            .position(x: proxy.size.width / 2, y: rows.top(row) - GridRows.caption / 2)
+                            .frame(width: max(1, cell * CGFloat(span.count) - 12), height: GridRows.caption)
+                            .position(x: cell * CGFloat(span.lowerBound + span.upperBound) / 2,
+                                      y: rows.top(row) - GridRows.caption / 2)
                     }
                 }
                 ForEach(0..<session.pageSize, id: \.self) { index in
                     let id = grid.indices.contains(index) ? grid[index] : ""
-                    IconTile(session: session, id: id, index: index, cell: cell, row: rows.height,
-                             current: cursor.id == id, leaving: leaving)
-                        .equatable()
-                        .position(x: (CGFloat(index % session.columns) + 0.5) * cell,
-                                  y: rows.top(index / session.columns) + rows.height / 2)
+                    if !screen.covered.contains(index) {
+                        IconTile(session: session, id: id, index: index, cell: cell, row: rows.height,
+                                 current: cursor.id == id, leaving: leaving)
+                            .equatable()
+                            .position(x: (CGFloat(index % session.columns) + 0.5) * cell,
+                                      y: rows.top(index / session.columns) + rows.height / 2)
+                    }
                 }
-                if grid.allSatisfy(Layout.isGap) {
+                ForEach(screen.widgets) { widget in
+                    GridWidgetTile(session: session, widget: widget, cell: cell, rows: rows, leaving: leaving)
+                }
+                if screen.widgets.isEmpty && grid.allSatisfy(Layout.isGap) {
                     VStack(spacing: 13) {
                         Image(systemName: session.searching ? "magnifyingglass" : "folder")
                             .font(.system(size: 36, weight: .light)).foregroundStyle(session.tint)
@@ -502,6 +594,7 @@ private struct IconTile: View, Equatable {
     let group: String
     let searching: Bool
     let page: Int
+    let editingLayout: Bool
     @ViewState private var documentTarget: String?
 
     init(session: Session, id: String, index: Int, cell: CGFloat, row: CGFloat, current: Bool, leaving: Bool) {
@@ -523,13 +616,14 @@ private struct IconTile: View, Equatable {
         group = session.group
         searching = session.searching
         page = session.page
+        editingLayout = session.editingLayout
     }
 
     nonisolated static func == (lhs: IconTile, rhs: IconTile) -> Bool {
         lhs.session === rhs.session && lhs.id == rhs.id && lhs.index == rhs.index && lhs.version == rhs.version &&
         lhs.selected == rhs.selected && lhs.marked == rhs.marked && lhs.hover == rhs.hover &&
         lhs.group == rhs.group && lhs.searching == rhs.searching && lhs.page == rhs.page &&
-        lhs.cell == rhs.cell && lhs.row == rhs.row && lhs.leaving == rhs.leaving
+        lhs.cell == rhs.cell && lhs.row == rhs.row && lhs.leaving == rhs.leaving && lhs.editingLayout == rhs.editingLayout
     }
     private var size: CGFloat {
         min(session.preferences.iconSize, cell - 6, max(16, row - (session.preferences.showLabels ? labelHeight + 4 : 4)))
@@ -540,6 +634,11 @@ private struct IconTile: View, Equatable {
     private var collecting: Bool { hover == .center(id) || documentTarget == id }
 
     @ViewState private var hovered = false
+
+    private var nameVisible: Bool {
+        folder || hovered || selected || marked || editingLayout || searching || collecting ||
+            session.preferences.labelStyle != .smart
+    }
 
     @ViewBuilder var body: some View {
         let name = blank ? "" : session.label(id)
@@ -571,6 +670,7 @@ private struct IconTile: View, Equatable {
                     }
                 }
                 .frame(width: cell - 6, height: labelHeight, alignment: .top)
+                .opacity(nameVisible ? 1 : 0)
             }
         }
         .frame(width: cell - 4, height: max(0, row - 3))
@@ -638,9 +738,14 @@ private struct IconTile: View, Equatable {
                     NSPasteboard.general.setString(match.site.address, forType: .string)
                 }
             } else if !blank { actions }
-            else if session.canArrange && !id.isEmpty {
-                Button(session.t(.removeGap)) { session.removeSpace(id) }
-                Button(session.t(.compact)) { session.pack() }
+            else if session.canArrange {
+                if session.atHome && session.preferences.elements.widgets {
+                    GridWidgetMenu(session: session, slot: index)
+                }
+                if !id.isEmpty && !GridProjection.placeholder(id) {
+                    Button(session.t(.removeGap)) { session.removeSpace(id) }
+                    Button(session.t(.compact)) { session.pack() }
+                }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -662,6 +767,7 @@ private struct IconTile: View, Equatable {
     @ViewBuilder private var actions: some View {
         let parent = session.parent(of: id) ?? Layout.home
         Button(session.t(.open)) { session.activate(id) }
+        if let app = session.apps[id] { AppCommands(session: session, app: app) }
         if session.searching || session.catalogView {
             Button(session.t(.locate)) { session.locate(id) }
         }

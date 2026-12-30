@@ -166,6 +166,19 @@ struct WindowElements: Codable, Equatable {
     var groups = true
     var hints = true
     var cards = true
+    // Absent in older presets. Switching all labels off keeps the selected style.
+    var smartLabels: Bool?
+}
+
+enum LabelStyle: String, CaseIterable {
+    case always, smart, hidden
+    var title: Phrase {
+        switch self {
+        case .always: return .labelsAlways
+        case .smart: return .labelsSmart
+        case .hidden: return .labelsHidden
+        }
+    }
 }
 
 struct Preferences: Equatable {
@@ -176,6 +189,20 @@ struct Preferences: Equatable {
     var iconSize: Double = 76
     var windowMode: LauncherMode = .standard {
         didSet { rememberInitialElements() }
+    }
+    var popupFolders = false
+    var liquidGlass = false
+    var resumeSeconds = 10
+    static let returnPeriods = [0, 10, 30, 60]
+    var optionEditing = true
+    var labelStyle: LabelStyle {
+        get { !showLabels ? .hidden : (elements.smartLabels == true ? .smart : .always) }
+        set {
+            var value = elements
+            value.labels = newValue != .hidden
+            if value.labels { value.smartLabels = newValue == .smart ? true : nil }
+            elements = value
+        }
     }
     private var classic = WindowElements()
     private var minimal: WindowElements?
@@ -198,7 +225,8 @@ struct Preferences: Equatable {
             return minimal ?? basic
         case .appsOnly:
             return appsOnly ?? WindowElements(favorites: false, recents: false, labels: classic.labels,
-                                               widgets: false, groups: false, hints: false, cards: false)
+                                               widgets: false, groups: false, hints: false, cards: false,
+                                               smartLabels: classic.smartLabels)
         }
     }
 
@@ -265,6 +293,12 @@ struct Preferences: Equatable {
         let size = defaults.double(forKey: "gridIconSize")
         if Self.sizes.contains(size) { iconSize = size }
         fullscreen = defaults.bool(forKey: "fullscreen")
+        popupFolders = defaults.bool(forKey: "popupFolders")
+        liquidGlass = defaults.bool(forKey: "liquidGlass")
+        optionEditing = defaults.object(forKey: "optionEditing") as? Bool ?? true
+        if let seconds = defaults.object(forKey: "resumeSeconds") as? Int, Self.returnPeriods.contains(seconds) {
+            resumeSeconds = seconds
+        }
         windowMode = defaults.bool(forKey: "compactHeader") ? .compact : .standard
         if let mode = LauncherMode(rawValue: defaults.string(forKey: "launcherMode") ?? ""), mode.simplified {
             windowMode = mode
@@ -302,6 +336,10 @@ struct Preferences: Equatable {
         defaults.set(theme.rawValue, forKey: "appearance")
         defaults.set(iconSize, forKey: "gridIconSize")
         defaults.set(fullscreen, forKey: "fullscreen")
+        defaults.set(popupFolders, forKey: "popupFolders")
+        defaults.set(liquidGlass, forKey: "liquidGlass")
+        defaults.set(resumeSeconds, forKey: "resumeSeconds")
+        defaults.set(optionEditing, forKey: "optionEditing")
         defaults.set(classic.labels, forKey: "showLabels")
         defaults.set(classic.recents, forKey: "showRecents")
         defaults.set(compactHeader, forKey: "compactHeader")
@@ -323,6 +361,16 @@ struct Preferences: Equatable {
 }
 
 enum Phrase: String, CaseIterable {
+    case labelsAlways, labelsSmart, labelsHidden, labelsHint, popupFolders, popupHint
+    case liquidGlass, glassHint, glassReduced, interactionOptions, optionEditing, optionHint
+    case quickReturn, returnHint, returnDelay, arranging, expandFolder, aliases
+    case aliasesHint, aliasesExample, aliasLimit, gridWidgets, tileCalendar, tileNote
+    case tileDisk, tileNoSpace, tileNotePlaceholder, tileNoteLimit, tileMove, tileUp
+    case tileDown, removeTile, quickActions, revealApp, copyAppPath, accessRequired
+    case actionFailed, privateWindow, terminalSession, newMail, userHome, profileSettings
+    case profileMain, manageProfiles, profileError, profileNameError, profileNew, profileName
+    case profileRename, profileDuplicate, profileCopyHint, profileUse, profileActive, profileFocus
+    case profileFocusHint, profileCopied, profileLink, profileHint, profileTrash, profileTrashConfirm
     case settings, settingsMenu, language, automatic, appearance, system
     case light, dark, iconSize, showLabels, shortcut, space
     case toggleShortcut, shortcutUnavailable, reset, resetTip, done, home

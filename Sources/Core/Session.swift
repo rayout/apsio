@@ -8,6 +8,7 @@ enum Destination: Hashable {
 }
 
 enum FolderAction: Equatable {
+    case aliases(String), tileNote(UUID, inserting: GridWidget? = nil)
     case create(parent: String, items: [String])
     case rename(String)
     case dissolve(String)
@@ -28,8 +29,16 @@ final class Session: ObservableObject {
     @Published var boardIssue: Phrase?
     var openWebsite: (URL) -> Bool = { _ in false }
     var openFolder: (URL) -> Bool = { _ in false }
-    var columns: Int { preferences.desktop.columns }
-    var rows: Int { preferences.desktop.rows }
+    @Published var expandedFolder: String?
+    @Published var optionHeld = false
+    var editingLayout: Bool { optionHeld && !readOnly && !modal && !searching }
+    var folderPanel: Bool {
+        guard preferences.popupFolders, !searching, expandedFolder != group,
+              layout.titles[group] != nil, layout.rowTitles?[group]?.isEmpty != false else { return false }
+        return (visible[group]?.count ?? 0) <= 9
+    }
+    var columns: Int { folderPanel ? 3 : preferences.desktop.columns }
+    var rows: Int { folderPanel ? max(1, (children(group).count + 2) / 3) : preferences.desktop.rows }
     var pageSize: Int { columns * rows }
     var readOnly: Bool { locked || preferences.desktop.locked }
     var atHome: Bool { !searching && group == Layout.home }
@@ -54,7 +63,14 @@ final class Session: ObservableObject {
         return t(.page, String(number + 1))
     }
     typealias Opener = (Installed, @escaping @MainActor (Bool) -> Void) -> Void
-    let store: Store
+    let rootStore: Store
+    private(set) var store: Store
+    @Published var profiles: ProfileLibrary
+    @Published var profileIssue: Phrase?
+    let profilesLocked: Bool
+    var deferredProfileLink: URL?
+    var defersProfileChange: () -> Bool = { false }
+    private var hiddenAt: ContinuousClock.Instant?
     let open: Opener
     @Published private(set) var layout = Layout()
     // Both views of the catalog are published together by setCatalog.
@@ -140,6 +156,8 @@ final class Session: ObservableObject {
     var applyShortcut: (KeyBinding, Bool) -> Phrase? = { _, _ in nil }
     var backupAction: (Bool) -> Void = { _ in }
     var openDocuments: ([URL], Installed, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
+    var quickAccess: () -> Bool = { false }
+    var runAction: (AppAction, Installed, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
     private func availableEdit(in edits: [Edit]) -> Int? {
         edits.lastIndex { !$0.isHome || homeState != nil }
     }
@@ -150,13 +168,20 @@ final class Session: ObservableObject {
     private var dates: AppDates
     private var popularityCounts: [String: Int] = [:]
     private var rankedHome: [String]?
+    var homeProjection: GridProjection?
+    var homeOrder: [String] { preferences.rankByLaunches ? rankedHome ?? children(Layout.home) : children(Layout.home) }
     var homeSorted: Bool { atHome && preferences.rankByLaunches }
 
     // Only the app slots change. Manual positions, gaps, folders and their contents
     // remain in Layout, so switching back never needs to restore a backup.
     func updatePopularity(now: Date = Date()) {
         guard preferences.rankByLaunches else {
-            if rankedHome != nil { rankedHome = nil; popularityCounts = [:]; contentVersion &+= 1 }
+            if rankedHome != nil {
+                rankedHome = nil
+                popularityCounts = [:]
+                contentVersion &+= 1
+                rebuildGridProjection()
+            }
             return
         }
         let counts = dates.counts(days: preferences.popularityDays, now: now)
@@ -169,6 +194,7 @@ final class Session: ObservableObject {
         var order = candidates.sorted { $0.1 > $1.1 }.makeIterator()
         rankedHome = home.map { id in apps[id] == nil ? id : (order.next()?.0 ?? id) }
         popularityCounts = counts
+        rebuildGridProjection()
         contentVersion &+= 1
     }
 
@@ -197,7 +223,16 @@ final class Session: ObservableObject {
         if suggestedIDs != candidates { suggestedIDs = candidates }
     }
 
-    private func launch(_ app: Installed, documents: [URL] = []) {
+    func perform(_ action: AppAction, on id: String) {
+        guard !busy, !modal, let app = apps[id], AppAction.available(for: app) == action else { return }
+        if action == .privateWindow && !quickAccess() {
+            notice = Notice(key: .accessRequired)
+            return
+        }
+        launch(app, action: action)
+    }
+
+    private func launch(_ app: Installed, documents: [URL] = [], action: AppAction? = nil) {
         let request = Launch()
         let isDrop = !documents.isEmpty
         let countLaunch = preferences.rankByLaunches
@@ -207,6 +242,7 @@ final class Session: ObservableObject {
             request.completed = true
             let current = self.pendingLaunch === request
             if current { self.pendingLaunch = nil }
+            defer { if current { self.applyDeferredProfile() } }
             if success {
                 self.dates.opened(app, at: request.started, count: countLaunch && self.preferences.rankByLaunches, now: Date())
                 self.rebuildSections()
@@ -216,11 +252,12 @@ final class Session: ObservableObject {
                 if !request.hidden { self.hide() }
                 self.reset()
             } else {
-                self.notice = Notice(key: isDrop ? .dropFailed : .launchFailed, context: app.name)
+                self.notice = Notice(key: action != nil ? .actionFailed : (isDrop ? .dropFailed : .launchFailed), context: app.name)
                 if request.hidden { self.restoreAfterLaunchFailure() }
             }
         }
-        if isDrop { openDocuments(documents, app, finish) }
+        if let action { runAction(action, app, finish) }
+        else if isDrop { openDocuments(documents, app, finish) }
         else { open(app, finish) }
         // A synchronous validation error keeps the original query and window.
         // Do not wait for Launch Services to finish starting a slow application.
@@ -270,7 +307,8 @@ final class Session: ObservableObject {
     var retryTrackpad: () -> Void = {}
     var settingsParent: Phrase? {
         switch pane {
-        case .viewOptions: return .design
+        case .viewOptions, .interactionOptions: return .design
+        case .profileSettings: return .gridOptions
         case .dockApps, .trackpad, .calendarEvents: return .general
         default: return nil
         }
@@ -280,6 +318,10 @@ final class Session: ObservableObject {
         didSet {
             guard preferences != oldValue else { return }
             contentVersion &+= 1
+            if oldValue.popupFolders != preferences.popupFolders { expandedFolder = nil }
+            if !preferences.optionEditing && optionHeld { optionHeld = false }
+            if oldValue.desktop.columns != preferences.desktop.columns || oldValue.desktop.rows != preferences.desktop.rows ||
+                oldValue.elements.widgets != preferences.elements.widgets { rebuildGridProjection() }
             if preferences.windowMode != oldValue.windowMode && preferences.windowMode == .appsOnly && inBoards {
                 go(Layout.home)
             }
@@ -334,7 +376,8 @@ final class Session: ObservableObject {
                 else if let selection { reveal(selection) }
             }
             if preferences.desktop.locked { clearSelection() }
-            if oldValue.desktop.columns != columns || oldValue.desktop.rows != rows {
+            if oldValue.desktop.columns != preferences.desktop.columns || oldValue.desktop.rows != preferences.desktop.rows ||
+                oldValue.popupFolders != preferences.popupFolders || oldValue.elements.widgets != preferences.elements.widgets {
                 if let selection { reveal(selection) } else { page = min(page, pageCount - 1) }
             }
             preferencesChanged(oldValue, preferences)
@@ -379,6 +422,7 @@ final class Session: ObservableObject {
 
     func toggleSettings() {
         guard editing == nil, boardDraft == nil else { return }
+        optionHeld = false
         showingSettings.toggle()
         if let settingsParent { pane = settingsParent }
         recording = false
@@ -402,10 +446,15 @@ final class Session: ObservableObject {
     var hide: () -> Void = {}
 
     init(store: Store, catalog: [Installed], preferences: Preferences = Preferences(),
-         cache: CatalogCache? = nil, previewLayout: Layout? = nil, open: @escaping Opener) {
+         cache: CatalogCache? = nil, previewLayout: Layout? = nil, library: ProfileLibrary? = nil,
+         open: @escaping Opener) {
         self.preferences = preferences
         strings = Strings(preferences.language)
-        self.store = store
+        rootStore = store
+        let book = library ?? (try? ProfileLibrary.read(from: store))
+        profilesLocked = book == nil
+        profiles = book ?? ProfileLibrary()
+        self.store = ProfileLibrary.destination(book?.selected ?? LayoutProfile.primary, root: store)
         catalogCache = cache
         dates = AppDates(store: store)
         self.open = open
@@ -421,6 +470,26 @@ final class Session: ObservableObject {
         }
         if !preferences.hideHomeExtras { loadHome() }
         if preferences.showBoards { loadBoards() }
+        if profilesLocked { profileIssue = .profileError }
+    }
+
+    func applyProfile(_ target: Store, layout value: Layout, home: BoardBook?, boards: BoardBook?) {
+        dismissCalendar.send()
+        store = target
+        layout = value
+        homeState = home.map { BoardState($0, home: true) }
+        boardState = boards.map { BoardState($0) }
+        boardIssue = nil
+        expandedFolder = nil
+        optionHeld = false
+        locked = false
+        searchIndex = nil
+        previous.removeAll()
+        following.removeAll()
+        indexLayout(rebuildTree: true)
+        rebuildSections()
+        reset()
+        if preferences.showBoards && boardState == nil { loadBoards() }
     }
 
     var searchPrompt: Phrase {
@@ -467,6 +536,7 @@ final class Session: ObservableObject {
         counts = visible.mapValues { items in
             items.reduce(into: 0) { count, id in if !Layout.isGap(id) { count += 1 } }
         }
+        rebuildGridProjection()
     }
 
     func parent(of id: String) -> String? { parents[id] }
@@ -494,7 +564,7 @@ final class Session: ObservableObject {
 
     var appIndex: SearchIndex {
         if let searchIndex { return searchIndex }
-        let index = SearchIndex(sorted)
+        let index = SearchIndex(sorted, aliases: layout.aliases ?? [:])
         searchIndex = index
         return index
     }
@@ -518,7 +588,7 @@ final class Session: ObservableObject {
 
     var items: [String] {
         if searching { return searchResults.ids }
-        if group == Layout.home, let rankedHome { return rankedHome }
+        if group == Layout.home { return homeProjection?.items ?? homeOrder }
         if group == Self.all { return allIDs }
         if group == Self.recent { return recentIDs }
         if group == Self.suggestions { return suggestedIDs }
@@ -630,6 +700,7 @@ final class Session: ObservableObject {
                 do {
                     // Read the latest layout here, after the scan. Edits made while scanning win.
                     layout = try store.load(sorted)
+                    if before.aliases != layout.aliases { searchIndex = nil }
                     if !preservingContext || locked { notice = nil }
                     locked = false
                 } catch {
@@ -705,7 +776,28 @@ final class Session: ObservableObject {
     // The popover can be the key window while the launcher is still active.
     var presentingCalendar = false
 
+    /// Only a short, interrupted browsing session may resume. Never keep
+    /// search text, selections for a move, or a dispatched launch alive.
+    func rememberDismissal(at now: ContinuousClock.Instant = .now) {
+        if optionHeld { optionHeld = false }
+        hiddenAt = preferences.resumeSeconds > 0 && !busy && !modal && query.isEmpty && marked.isEmpty ? now : nil
+    }
+
+    func reopen(at now: ContinuousClock.Instant = .now) {
+        defer { hiddenAt = nil }
+        guard let since = hiddenAt, preferences.resumeSeconds > 0, now >= since,
+              since.duration(to: now) <= .seconds(preferences.resumeSeconds), !busy,
+              query.isEmpty, marked.isEmpty,
+              catalogView || layout.contents[group] != nil else {
+            reset(checkForUpdates: true)
+            return
+        }
+        refreshIfNeeded(afterPresentation: true)
+    }
+
     func reset(checkForUpdates: Bool = false) {
+        hiddenAt = nil
+        if optionHeld { optionHeld = false }
         pendingLaunch = nil
         let start = preferences.windowMode == .appsOnly ? nil : boardState?.book.start
         let target = start == nil ? Layout.home : Self.boards
@@ -737,7 +829,10 @@ final class Session: ObservableObject {
         if !query.isEmpty { query = "" }
         if destination == Layout.home && preferences.rankByLaunches { updatePopularity() }
         if destination == Self.suggestions || destination == Self.recent { rebuildSections() }
-        if group != destination { group = destination }
+        if group != destination {
+            if expandedFolder != nil { expandedFolder = nil }
+            group = destination
+        }
         if page != 0 { page = 0 }
         selection = nil
         if hovering != nil { hovering = nil }
@@ -849,7 +944,7 @@ final class Session: ObservableObject {
     }
 
     @discardableResult
-    private func commit(record: Bool = true, _ edit: (inout Layout) throws -> Void) -> Bool {
+    func commit(record: Bool = true, _ edit: (inout Layout) throws -> Void) -> Bool {
         guard !readOnly else { return false }
         do {
             var next = layout
@@ -861,10 +956,14 @@ final class Session: ObservableObject {
             if !marked.isEmpty { marked = [] }
             let treeChanged = next.contents != layout.contents || next.titles != layout.titles ||
                 next.customUtilitiesTitle != layout.customUtilitiesTitle
+            let aliasesChanged = next.aliases != layout.aliases
+            let widgetsChanged = next.gridWidgets != layout.gridWidgets || next.rowTitles?[Layout.home] != layout.rowTitles?[Layout.home]
+            if aliasesChanged { searchIndex = nil }
             layout = next
             indexLayout(rebuildTree: treeChanged)
+            if widgetsChanged && !treeChanged { rebuildGridProjection() }
             rebuildSections()
-            if treeChanged { updateSearchResults() }
+            if treeChanged || aliasesChanged { updateSearchResults() }
             if !catalogView && next.contents[group] == nil { group = Layout.home }
             notice = nil
             selection = nil
@@ -927,6 +1026,8 @@ final class Session: ObservableObject {
         editing = action
         decoration = FolderStyle()
         switch action {
+        case .aliases(let id): draft = layout.aliases?[id]?.joined(separator: ", ") ?? ""
+        case .tileNote(let id, _): draft = layout.gridWidgets?.first(where: { $0.id == id })?.note ?? ""
         case .create: draft = ""
         case .rename(let id), .dissolve(let id):
             draft = label(id)
@@ -951,6 +1052,17 @@ final class Session: ObservableObject {
         var newID: String?
         let saved = commit { next in
             switch action {
+            case .aliases(let id): try next.setAliases(name, for: id)
+            case .tileNote(let id, let inserting):
+                guard name.count <= 280 else { throw Issue(.tileNoteLimit) }
+                if let tile = inserting {
+                    guard tile.kind == .note, tile.id == id, atHome, preferences.elements.widgets,
+                          homeProjection?.fits(tile) != false else { throw Issue(.layoutChanged) }
+                    next.gridWidgets = (next.gridWidgets ?? []) + [tile]
+                }
+                guard let index = next.gridWidgets?.firstIndex(where: { $0.id == id && $0.kind == .note })
+                else { throw Issue(.layoutChanged) }
+                next.gridWidgets?[index].note = name
             case .create(let parent, let items):
                 let id = try next.create(name, in: parent, items: items)
                 try next.decorate(id, decoration)
@@ -990,10 +1102,17 @@ final class Session: ObservableObject {
         shift(distance)
     }
 
+    func selectForEditing(_ id: String) {
+        guard editingLayout, !Layout.isGap(id), grid.contains(id) else { return }
+        clearSelection()
+        selection = id
+    }
+
     func shift(_ distance: Int) {
-        guard canArrange, let id = selection, let index = items.firstIndex(of: id),
-              items.indices.contains(index + distance) else { return }
-        let adjacent = items[index + distance]
+        let order = atHome ? homeOrder : items
+        guard canArrange, let id = selection, let index = order.firstIndex(of: id),
+              order.indices.contains(index + distance) else { return }
+        let adjacent = order[index + distance]
         move(id, into: group, at: distance > 0 ? .after(adjacent) : .before(adjacent))
     }
 
@@ -1013,7 +1132,12 @@ final class Session: ObservableObject {
             updateFavorites { $0.pin(item) }
         case .slot(let slot):
             guard canArrange else { return }
-            if commit({ try $0.place(ids, in: group, at: slot, visible: items) }) { reveal(item) }
+            var destination = slot
+            if atHome, let projection = homeProjection {
+                guard let index = projection.originalIndex(slot) else { return }
+                destination = index
+            }
+            if commit({ try $0.place(ids, in: group, at: destination, visible: atHome ? homeOrder : items) }) { reveal(item) }
         case .homeGroup(let id):
             guard atHome, let app = apps[item] else { return }
             addHomeShortcut(app, group: id)
@@ -1034,12 +1158,15 @@ final class Session: ObservableObject {
             move(item, into: group, at: target == .before(other) ? .before(other) : .after(other))
         case .page(let number), .pageArrow(let number):
             guard canArrange, (0..<pageCount).contains(number), number != page else { return }
-            let remaining = items.filter { !ids.contains($0) }
-            let slot = number * pageSize
-            if !remaining.indices.contains(slot) || (items.indices.contains(slot) && Layout.isGap(items[slot])) {
+            let remaining = (atHome ? homeOrder : items).filter { !ids.contains($0) }
+            let start = number * pageSize
+            let projection = atHome ? homeProjection : nil
+            guard let slot = (start..<(start + pageSize)).first(where: { projection?.occupied.contains($0) != true }) else { return }
+            let target = projection?.originalIndex(slot) ?? slot
+            if !remaining.indices.contains(target) || (items.indices.contains(slot) && Layout.isGap(items[slot])) {
                 drop(item, on: .slot(slot))
             } else {
-                move(item, into: group, at: .before(remaining[slot]))
+                move(item, into: group, at: .before(remaining[target]))
             }
         }
     }
@@ -1145,7 +1272,16 @@ extension Session {
     func restore(_ data: Data) -> Bool {
         guard !readOnly else { return false }
         do {
-            let restored = try Layout.restoring(data, apps: sorted)
+            var restored = try Layout.restoring(data, apps: sorted)
+            // A layout import can reposition a note that is still on this Mac.
+            // Do not replace its text with data from the import.
+            let notes = Dictionary(uniqueKeysWithValues: (layout.gridWidgets ?? [])
+                .filter { $0.kind == .note }.map { ($0.id, $0.note) })
+            restored.gridWidgets = restored.gridWidgets?.map { item in
+                var tile = item
+                if tile.kind == .note { tile.note = notes[tile.id] ?? "" }
+                return tile
+            }
             guard commit({ $0 = restored }) else { return false }
             go(Layout.home)
             return true

@@ -45,7 +45,7 @@ id="local.projectresume.launcher"
 if [[ "${1:-}" == "--window-tests" ]]; then
     app=".build/WindowTests.app"
     id="$id.windowtests"
-    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift Tests/CalendarWindowTests.swift Tests/WindowModeTests.swift)
+    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift Tests/CalendarWindowTests.swift Tests/WindowModeTests.swift Tests/WorkspaceWindowTests.swift)
     reader_sources+=(-D TRACKPAD_FIXTURE Tests/TrackpadFrames.swift)
 elif [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     mkdir -p .build/distribution
@@ -83,6 +83,7 @@ mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Helpers"
 cp Resources/Info.plist "$contents/Info.plist"
 if [[ "$app" == ".build/WindowTests.app" ]]; then
     plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
+    plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "apsio-window-tests" "$contents/Info.plist"
 fi
 for locale in Resources/*.lproj; do
     plutil -lint "$locale/Localizable.strings"

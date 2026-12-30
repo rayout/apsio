@@ -10,6 +10,16 @@ struct FolderEditor: View {
 
     private var page: Bool { if case .namePage = action { return true }; return false }
     private var divider: Bool { if case .divider = action { return true }; return false }
+    private var note: Bool { if case .tileNote = action { return true }; return false }
+    private var editorIcon: String {
+        switch action {
+        case .aliases: return "text.magnifyingglass"
+        case .tileNote: return "note.text"
+        case .divider: return "rectangle.split.1x2"
+        case .namePage: return "rectangle.stack"
+        default: return "folder"
+        }
+    }
     private var styling: Bool {
         switch action {
         case .create, .rename: return true
@@ -19,6 +29,8 @@ struct FolderEditor: View {
 
     private var title: Phrase {
         switch action {
+        case .aliases: return .aliases
+        case .tileNote: return .tileNote
         case .namePage: return .pageName
         case .divider: return .rowDivider
         case .create: return .newFolder
@@ -30,7 +42,7 @@ struct FolderEditor: View {
     private var button: Phrase {
         switch action {
         case .create: return .create
-        case .rename, .namePage, .divider: return .save
+        case .rename, .namePage, .divider, .aliases, .tileNote: return .save
         case .dissolve: return .dissolve
         }
     }
@@ -47,7 +59,7 @@ struct FolderEditor: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 if !styling {
-                    Image(systemName: divider ? "rectangle.split.1x2" : (page ? "rectangle.stack" : "folder"))
+                    Image(systemName: editorIcon)
                         .foregroundStyle(session.tint)
                 }
                 Text(session.t(title))
@@ -60,6 +72,11 @@ struct FolderEditor: View {
             } else if styling {
                 iconEditor
             } else {
+                if case .aliases(let id) = action {
+                    Text(session.label(id)).font(.headline)
+                    Text(session.t(.aliasesHint)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 nameField
                 if case .divider(let group, let origin) = action {
                     Picker(session.t(.rowDivider), selection: $session.dividerRow) {
@@ -78,7 +95,7 @@ struct FolderEditor: View {
             controls
         }
         .padding(24)
-        .frame(width: styling ? 482 : 382)
+        .frame(width: styling ? 482 : (note ? 430 : 382))
         .background {
             RoundedRectangle(cornerRadius: 21).fill(Theme.panel)
                 .shadow(color: .black.opacity(0.28), radius: 25, y: 10)
@@ -94,8 +111,17 @@ struct FolderEditor: View {
         return position + "  ·  " + session.label(id)
     }
 
+    private var placeholder: Phrase {
+        switch action {
+        case .aliases: return .aliasesExample
+        case .tileNote: return .tileNotePlaceholder
+        default: return divider ? .dividerName : (page ? .pageName : .folderName)
+        }
+    }
+
     private var nameField: some View {
-        TextField(session.t(divider ? .dividerName : (page ? .pageName : .folderName)), text: $session.draft)
+        TextField(session.t(placeholder), text: $session.draft, axis: note ? .vertical : .horizontal)
+            .lineLimit(note ? 3...8 : 1...1)
             .textFieldStyle(.plain)
             .font(.system(size: 15))
             .focused($focused)
@@ -316,6 +342,10 @@ struct FolderEditor: View {
 
     private var controls: some View {
         HStack(spacing: 10) {
+            if note {
+                Text("\(session.draft.count) / 280").font(.caption.monospacedDigit())
+                    .foregroundStyle(session.draft.count > 280 ? session.tint : Theme.muted)
+            }
             if case .divider(let group, let origin) = action, session.layout.rowTitles?[group]?[origin] != nil {
                 Button { session.removeDivider(origin) } label: {
                     Image(systemName: "trash").frame(width: 32, height: 32)

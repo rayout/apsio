@@ -51,6 +51,8 @@ struct SettingsView: View {
                 case .calendarEvents: CalendarSettings(session: session)
                 case .design: design
                 case .viewOptions: WindowElementsView(session: session)
+                case .interactionOptions: InteractionOptions(session: session)
+                case .profileSettings: ProfileSettings(session: session)
                 case .gridOptions: grid
                 case .motion: motion
                 case .updates: UpdateSettings(session: session, updates: updates)
@@ -82,7 +84,13 @@ struct SettingsView: View {
         .frame(width: 466)
         .padding(26)
         .background {
-            RoundedRectangle(cornerRadius: 24).fill(Theme.panel)
+            Group {
+                if session.preferences.liquidGlass {
+                    GlassSurface(tint: session.tint, radius: 24, depth: 0.95)
+                } else {
+                    RoundedRectangle(cornerRadius: 24).fill(Theme.panel)
+                }
+            }
                 .shadow(color: .black.opacity(0.28), radius: 32, y: 12)
         }
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.line).allowsHitTesting(false))
@@ -304,28 +312,39 @@ struct SettingsView: View {
 
     private var grid: some View {
         VStack(spacing: 8) {
+            Button { session.pane = .profileSettings } label: {
+                HStack {
+                    rowTitle(.profileSettings, "person.2")
+                    Spacer()
+                    Text(session.profileName(session.profiles.active)).lineLimit(1).foregroundStyle(session.tint)
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(session.tint)
+                }.frame(height: 27)
+            }
+            .buttonStyle(Press())
+            divider
             HStack {
                 rowTitle(.columns, "rectangle.split.3x1")
                 Spacer()
-                Text("\(session.columns)").monospacedDigit()
+                Text("\(session.preferences.desktop.columns)").monospacedDigit()
                 Stepper(session.t(.columns), value: $session.preferences.desktop.columns, in: 5...10).labelsHidden()
                 Spacer().frame(width: 20)
                 rowTitle(.rows, "rectangle.split.1x2")
                 Spacer()
-                Text("\(session.rows)").monospacedDigit()
+                Text("\(session.preferences.desktop.rows)").monospacedDigit()
                 Stepper(session.t(.rows), value: $session.preferences.desktop.rows, in: 3...6).labelsHidden()
             }
             HStack(spacing: 16) {
                 VStack(spacing: 3) {
-                    ForEach(0..<session.rows, id: \.self) { _ in
+                    ForEach(0..<session.preferences.desktop.rows, id: \.self) { _ in
                         HStack(spacing: 3) {
-                            ForEach(0..<session.columns, id: \.self) { _ in
+                            ForEach(0..<session.preferences.desktop.columns, id: \.self) { _ in
                                 RoundedRectangle(cornerRadius: 1.5).fill(session.tint.opacity(0.76)).frame(width: 5, height: 5)
                             }
                         }
                     }
                 }.frame(width: 80, height: 46).accessibilityHidden(true)
-                Text(session.t(.layoutSize, String(session.pageSize))).font(.callout).foregroundStyle(Theme.muted)
+                Text(session.t(.layoutSize, String(session.preferences.desktop.rows * session.preferences.desktop.columns)))
+                    .font(.callout).foregroundStyle(Theme.muted)
                 Spacer()
             }
             divider
@@ -341,8 +360,7 @@ struct SettingsView: View {
             HStack {
                 rowTitle(.showLabels, "textformat")
                 Spacer()
-                Toggle(session.t(.showLabels), isOn: $session.preferences.showLabels)
-                    .toggleStyle(.switch).labelsHidden().accessibilityLabel(session.t(.showLabels))
+                LabelStylePicker(session: session)
             }
             HStack {
                 rowTitle(.showRecents, "clock.arrow.circlepath")

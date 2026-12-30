@@ -73,22 +73,26 @@ final class SearchIndex {
         }
     }
 
-    fileprivate enum Rank: Int { case miss, partial, prefix, exact }
+    fileprivate enum Rank: Int { case miss, partial, prefix, keyword, exact }
 
     private struct Entry {
         let id: String
         let primary: Key
         let alias: Key
         let alternatives: [Key]
+        let keywords: [Key]
         let bundle: String
 
-        init(_ app: Installed) {
+        init(_ app: Installed, aliases: [String]) {
             id = app.id
             primary = Key(app.name)
             alias = app.englishName == app.name ? primary : Key(app.englishName)
             var seen: Set<String> = [app.name]
             alternatives = app.names.values.compactMap { seen.insert($0).inserted ? Key($0) : nil }
             bundle = app.bundle.lowercased()
+            let builtIn = SearchIndex.commonNames[app.bundle.lowercased()] ??
+                SearchIndex.byName[app.englishName.lowercased()] ?? []
+            keywords = (aliases + builtIn).filter { seen.insert($0).inserted }.map(Key.init)
         }
 
         func rank(_ term: Key, english: Key, identifier: String?) -> Rank {
@@ -109,6 +113,16 @@ final class SearchIndex {
                 default: break
                 }
             }
+            // A short prefix of a synonym must not crowd out the real names.
+            if !keywords.isEmpty && term.folded.count >= 2 {
+                for keyword in keywords {
+                    switch keyword.rank(term, prefix: true) {
+                    case .exact: return .keyword
+                    case .prefix where result == .miss && term.folded.count >= 3: result = .partial
+                    default: break
+                    }
+                }
+            } else if keywords.contains(where: { $0.folded == term.folded }) { return .keyword }
             if result == .miss, let identifier, bundle.range(of: identifier, options: .literal) != nil { return .partial }
             return result
         }
@@ -129,7 +143,27 @@ final class SearchIndex {
 
     private let entries: [Entry]
 
-    init(_ apps: [Installed]) { entries = apps.map(Entry.init) }
+    init(_ apps: [Installed], aliases: [String: [String]] = [:]) {
+        entries = apps.map { Entry($0, aliases: aliases[$0.id] ?? []) }
+    }
+
+    static let commonNames: [String: [String]] = [
+        "com.apple.safari": ["браузер", "сафари", "browser", "navegador"],
+        "com.apple.finder": ["файлы", "файндер", "files", "archivos", "dateien"],
+        "com.apple.mail": ["почта", "email", "correo"],
+        "com.apple.systempreferences": ["системные", "параметры", "settings", "einstellungen", "ajustes"],
+        "com.apple.terminal": ["терминал", "shell"],
+        "com.apple.ical": ["календарь", "agenda"],
+        "com.adobe.photoshop": ["фотошоп", "photoshop", "ps"],
+        "com.google.chrome": ["хром", "гугл хром"],
+        "org.mozilla.firefox": ["лиса", "фаерфокс"],
+        "com.microsoft.vscode": ["вскод", "код", "vscode", "vs code"]
+    ]
+    static let byName: [String: [String]] = [
+        "dropterm": ["консоль", "дроптерм", "console", "konsole", "consola"],
+        "telegram": ["телеграм", "телега", "тг", "tg"],
+        "whatsapp": ["ватсап", "вотсап"]
+    ]
 
     func results(for text: String, folders: [String], label: (String) -> String,
                  websites: [Website] = []) -> Results {
@@ -145,16 +179,20 @@ final class SearchIndex {
         let other = result.alternate.map { Key($0.text) }
         let alias = text.replacingOccurrences(of: "colour", with: "color", options: .caseInsensitive)
         let english = alias == text ? term : Key(alias)
-        var prefix: [String] = [], partial: [String] = []
+        var synonyms: [String] = [], prefix: [String] = [], partial: [String] = []
+        var correctedSynonyms: [String] = []
         var correctedExact: [String] = [], correctedPrefix: [String] = [], correctedPartial: [String] = []
         // Literal names and prefixes win. A corrected prefix outranks a coincidental
         // substring ("аш" → Finder before "Домашние"). Emit each item only once.
         func add(_ id: String, _ match: Rank, alternate: (Key) -> Rank) {
             if match == .exact { result.ids.append(id); return }
+            // An alias must not shadow a real application with this exact name.
+            if match == .keyword { synonyms.append(id); return }
             if match == .prefix { prefix.append(id); return }
             let fallback = other.map(alternate) ?? .miss
             switch fallback {
             case .exact: correctedExact.append(id)
+            case .keyword: correctedSynonyms.append(id)
             case .prefix: correctedPrefix.append(id)
             case .partial where match == .miss: correctedPartial.append(id)
             default:
@@ -180,8 +218,10 @@ final class SearchIndex {
             }
             add(site.id, rank(term), alternate: rank)
         }
+        result.ids.append(contentsOf: synonyms)
         result.ids.append(contentsOf: prefix)
         result.ids.append(contentsOf: correctedExact)
+        result.ids.append(contentsOf: correctedSynonyms)
         result.ids.append(contentsOf: correctedPrefix)
         result.ids.append(contentsOf: partial)
         result.ids.append(contentsOf: correctedPartial)
