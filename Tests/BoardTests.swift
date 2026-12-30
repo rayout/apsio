@@ -88,6 +88,31 @@ struct BoardTests {
         s.locate(web.searchID)
         try check("Результат возвращает на Главную к нужному значку", s.atHome && s.page == 0 && s.boardCursor == web.id)
         let home = try Data(contentsOf: store.homeFile)
+        let filtered = Session(store: store, catalog: catalog) { _, _ in }
+        filtered.navigate(1)
+        try check("Перед скрытием выделена домашняя ссылка", filtered.boardCursor == appKey)
+        filtered.preferences.elements.groups = false
+        filtered.navigate(1)
+        try check("Стрелки пропускают скрытые группы", filtered.selection == first[0] &&
+                  filtered.boardCursor == nil && filtered.visibleHomePage?.widgets == [.week])
+        filtered.query = "портал"
+        try check("Скрытые сайты не попадают в поиск", filtered.grid.isEmpty && filtered.website(web.searchID) == nil &&
+                  filtered.searchPrompt == .search)
+        filtered.preferences.elements.groups = true
+        try check("При возврате групп текущий поиск обновляется", filtered.selection == web.searchID &&
+                  filtered.searchPrompt == .boardSearch)
+        filtered.query = ""
+        filtered.preferences.elements.widgets = false
+        try check("Без виджетов доступны ссылки и сохранён календарь",
+                  filtered.visibleHomePage?.shortcuts.count == 2 && filtered.visibleHomePage?.widgets.isEmpty == true &&
+                  filtered.homePage?.widgets == [.week])
+        filtered.preferences.windowMode = .appsOnly
+        filtered.reset()
+        try check("При возврате к сетке пропадают только панели",
+                  filtered.atHome && filtered.homeState == nil && filtered.grid == first && !filtered.showsQuickStrip)
+        filtered.preferences.windowMode = .standard
+        try check("Смена видов не перезаписывает данные", filtered.visibleHomePage?.shortcuts.count == 2 &&
+                  filtered.visibleHomePage?.widgets.isEmpty == true && (try Data(contentsOf: store.homeFile)) == home)
         s.preferences.showBoards = true
         try check("Доски отделены от Главной", s.onBoard && s.currentBoard?.shortcuts.isEmpty == true)
         s.editBoard(.website)
@@ -127,6 +152,49 @@ struct BoardTests {
                   cold.homeState == nil && cold.grid == first && !cold.readOnly)
     }
 
+    static func homeVisibility(_ store: Store) throws {
+        let app = Installed(url: URL(fileURLWithPath: "/Applications/Sample.app"),
+                            bundle: "local.test.sample", name: "Sample")
+        let session = Session(store: store, catalog: [app]) { _, _ in }
+        session.pin(app.id)
+        session.toggleWidget(.week)
+        session.addHomeShortcut(app)
+        let original = try Data(contentsOf: store.homeFile)
+        session.preferences.windowMode = .appsOnly
+        session.history(redo: false)
+        try check("В сетке отменяется видимая правка без изменения скрытой группы",
+                  session.favoriteIDs.isEmpty && !session.canUndo && (try Data(contentsOf: store.homeFile)) == original)
+        session.preferences.windowMode = .standard
+        session.history(redo: false)
+        try check("Возврат вида сохраняет историю группы", session.favoriteIDs.isEmpty &&
+                  session.homePage?.shortcuts.isEmpty == true && session.homePage?.widgets == [.week])
+        session.history(redo: true)
+        session.history(redo: true)
+        try check("Повтор восстанавливает ярлык и избранное", session.favoriteIDs == [app.id] &&
+                  session.homePage?.shortcuts.count == 1 && session.homePage?.widgets == [.week])
+        session.preferences.elements.groups = false
+        session.toggleWidget(.note)
+        session.preferences.elements.groups = true
+        session.preferences.elements.widgets = false
+        session.editBoard(.group)
+        session.boardDraft?.name = "Группа"
+        session.saveBoardEditor()
+        let restarted = Session(store: store, catalog: [app]) { _, _ in }
+        try check("Редактор сохраняет скрытую часть страницы при правке видимой",
+                  restarted.homePage?.shortcuts.count == 1 && restarted.homePage?.widgets == [.week, .note] &&
+                  restarted.homePage?.groups.contains(where: { $0.name == "Группа" }) == true)
+
+        var book = BoardBook(pages: [BoardPage(widgets: []), BoardPage(widgets: [.note]), BoardPage(widgets: [])])
+        book.pages[2].groups[0].name = "На третьей"
+        restarted.applyHome(book)
+        restarted.showPage(2)
+        restarted.preferences.elements.groups = false
+        try check("Без последней группы остаётся страница с виджетом",
+                  restarted.pageCount == 2 && restarted.page == 1 && restarted.hasHomeContent)
+        restarted.preferences.elements.widgets = false
+        try check("Нет пустых страниц от скрытых элементов", restarted.pageCount == 1 && restarted.page == 0)
+    }
+
     static func boards() async throws {
         let suite = "Apsio-Boards-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -138,6 +206,7 @@ struct BoardTests {
         }
 
         try home(Store(directory: store.directory.appendingPathComponent("home")))
+        try homeVisibility(Store(directory: store.directory.appendingPathComponent("visibility")))
         for invalid in ["", " ", "https://", "ftp://example.org", "file:///tmp/test", "javascript:alert(1)",
                         "data:text/html,test", "tel:1234", "https://alice:secret@example.com", "https://a@b",
                         "https://example.com:99999/", "custom://icon", "/tmp/file", "//example.com",
@@ -309,6 +378,16 @@ struct BoardTests {
         s.reset()
         try check("Повторный показ стартовой доски сохраняет её и не начинает новый переход",
                   s.onBoard && s.currentBoard?.id == page.id && s.presentation == startPresentation)
+        s.preferences.windowMode = .appsOnly
+        let gridStart = Session(store: store, catalog: apps, preferences: Preferences(from: defaults)) { _, _ in }
+        gridStart.reset()
+        try check("Только приложения начинает с сетки, сохраняя настройку доски",
+                  s.atHome && gridStart.atHome && gridStart.boardState?.book.start == page.id)
+        gridStart.go(Session.boards)
+        try check("Доска доступна вручную даже в режиме сетки", gridStart.currentBoard?.id == page.id && gridStart.onBoard)
+        s.preferences.windowMode = .standard
+        s.reset()
+        try check("Возврат к обычному виду снова открывает стартовую доску", s.onBoard && s.currentBoard?.id == page.id)
         s.nudgeBoard(-1)
         try check("Перестановка сохраняет выбор", s.currentBoard?.id == page.id && s.boardNumber == 0)
         s.showPage(1)

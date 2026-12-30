@@ -60,8 +60,9 @@ PLIST
     codesign --force --sign - --timestamp=none "$target"
 fi
 case "${1:-}" in
-    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window|--search-window|--page-motion-window)
+    --editor-focus|--home-window|--reopen|--icons|--features-window|--updates-window|--trackpad-window|--favorites-window|--calendar-window|--search-window|--page-motion-window|--view-window)
         case "$1" in
+            --view-window) flag=view-window; name=view-window; marker="Window modes" ;;
             --page-motion-window) flag=page-motion-window; name=page-motion-window; marker="Page motion" ;;
             --search-window) flag=search-window; name=search-window; marker="Search window" ;;
             --favorites-window) flag=favorites-window; name=favorites-window; marker="Favorites window" ;;
@@ -81,7 +82,7 @@ case "${1:-}" in
         : > "$err"
         launch_flags=(-n -W)
         app_flags=("--$flag")
-        if [[ "$flag" == "search-window" || "$flag" == "page-motion-window" ]]; then
+        if [[ "$flag" == "search-window" || "$flag" == "page-motion-window" || "$flag" == "view-window" ]]; then
             launch_flags+=(-g)
             app_flags+=(--start-hidden)
         fi

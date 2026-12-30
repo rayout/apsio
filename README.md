@@ -56,15 +56,15 @@ Click the search field to edit the query. **←** and **→** then move the care
 
 If you left the keyboard in Russian, try typing **ыфа** to find Safari. In the other direction, **pfv** finds Заметки (Notes). From the second character, Apsio also checks the same keys on the other layout. It keeps your text and keyboard settings intact. A badge shows the matching spelling. Press **Return** to open the result or **⌘Return** to locate it.
 
-Drag an app from the grid, a folder, Recents or Suggestions onto **Favorites**. The entire left side of the bar accepts drops. If the bar is hidden, drag the app to the star that appears over the search field. You can also drop an installed app from Finder onto the visible bar.
+Drag an app from the grid, a folder, Recents or Suggestions onto **Favorites**. The entire left side of the bar accepts drops. If Favorites is enabled but empty, look for the star above the grid while dragging. You can also drop an installed app from Finder onto the visible bar.
 
 Pinning leaves each original icon in place. Select several apps with ⌘-click, drag them together and use ⌘Z to undo the whole drop. Dropping a favorite again keeps it pinned.
 
 Drag a pinned icon left or right to reorder it. Drop it on the grid to remove the pin. Its original location stays the same. Press Esc to cancel a drag or ⌘Z to undo it. If the bar is full, open **+N → Organize Favorites…** to reorder the entire list.
 
-On Home, **Favorites** and **Recents** share one bar. Click **+ Add App** on the left, search and press Return to pin the first match without launching it. Once you have a favorite, use **+** beside the icons. The main **Add → Add to Favorites** menu and the context menu on an app work too.
+On Home, **Favorites** and **Recents** share one bar. In Standard or Compact, click **+ Add App** on the left, search and press Return to pin the first match without launching it. Once you have a favorite, use **+** beside the icons. In Minimal, click the star beside the icons. The main **Add → Add to Favorites** menu and the context menu on an app work too.
 
-**Recents** shows up to four distinct apps opened successfully through Apsio, newest first. Available built-in Mac apps fill unused spots under **Suggestions**. They never count as launches until you open them. Both lists on the right exclude favorites and apps in Rarely Used. Disable **Settings → Grid → Show recent apps** to hide both lists and keep your favorites, grid and saved history.
+**Recents** shows up to four distinct apps opened successfully through Apsio, newest first. In Standard and Compact, built-in Mac apps fill unused spots under **Suggestions**. They never count as launches until you open them. Both lists on the right exclude favorites and apps in Rarely Used. Disable **Settings → Grid → Show recent apps** to hide both lists and keep your favorites, grid and saved history.
 
 ### Dividers
 
@@ -158,7 +158,14 @@ The feature starts off. A small bundled helper runs only while enabled and Apsio
 
 Choose light, dark, or system appearance. Adjust the accent, icon size, and spacing by changing the number of rows and columns. The interface supports English, German, Russian, and Spanish.
 
-In **Settings → Appearance**, turn on **Compact header** to put search and navigation on one line. Hover over a button to see its name.
+In **Settings → Appearance → Window layout**, choose one of four previews.
+
+- **Standard** puts labeled sections below search.
+- **Compact** fits search and section icons on one line. It shares visibility settings with Standard.
+- **Minimal** puts sections in a menu under the current section's name. The slim shortcut strip shows only favorites and actual launches. Hover over a group to edit it.
+- **Apps only** opens on the app grid and remembers your chosen startup board for other layouts. Type or press ⌘F to search. Press Esc to return to the grid. The **•••** menu keeps sections, editing commands and Settings within reach, even with both system icons hidden. Press ⌘, to open Settings directly.
+
+Use **Customize elements** to show or hide Favorites, Recents, app names, footer hints, Home groups, Home widgets and widget backgrounds. Minimal and Apps only each remember their own choices. Hiding an element preserves its contents and your app order. Switching back restores the previous view.
 
 In **Settings → Motion**, pick Auto, Smooth, Quick, or Off. You can control window opening, page turns, folders and sections, and the settings and editor panels separately. Turning motion off keeps your choices. Reduce Motion in macOS pauses all four effects.
 

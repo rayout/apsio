@@ -142,7 +142,7 @@ final class GridPointer: ObservableObject {
             // A second click in an already focused editor does not change FocusState.
             editingSearch = !session.modal && searchFrame.contains(p)
             guard !event.modifierFlags.contains(.control), !session.modal, !session.onBoard else { return false }
-            if session.showsQuickStrip && !session.readOnly,
+            if session.showsQuickStrip && session.preferences.elements.favorites && !session.readOnly,
                let id = shortcutFrames.first(where: { $0.value.contains(p) })?.key {
                 if session.favoriteIDs.contains(id) && frames[.favorites]?.contains(p) == true {
                     press = (id, p, event.modifierFlags, .favorite)
@@ -164,7 +164,7 @@ final class GridPointer: ObservableObject {
         if moved && preview == nil && !session.readOnly {
             let ids = press.source == .grid ? session.batch(press.id) : [press.id]
             if press.source == .favorite { session.movingFavorite = press.id }
-            else if session.canAddFavorites(ids) { session.offeringFavorites = true }
+            else if session.preferences.elements.favorites && session.canAddFavorites(ids) { session.offeringFavorites = true }
             preview = (press.id, p, ids.count)
         }
         let destination = moved ? target(at: p, moving: press.id, in: session) : nil
@@ -311,7 +311,7 @@ struct GridScreen: Equatable, Identifiable {
         query = session.query
         items = session.grid
         dividers = session.pageDividers
-        home = session.homePage.flatMap { $0.hasHomeContent ? $0 : nil }
+        home = session.visibleHomePage
     }
 }
 
@@ -668,7 +668,7 @@ private struct IconTile: View, Equatable {
         if !session.readOnly {
             if !folder {
                 Button(session.t(session.favoriteIDs.contains(id) ? .unfavorite : .favorite)) { session.pin(id) }
-                if session.atHome, session.canEditSurface, let app = session.apps[id] {
+                if session.atHome, session.preferences.elements.groups, session.canEditSurface, let app = session.apps[id] {
                     HomeShortcutMenu(session: session, app: app)
                 }
                 if session.canEditBoards, let app = session.apps[id] {

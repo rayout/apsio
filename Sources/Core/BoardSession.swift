@@ -15,7 +15,8 @@ struct BoardState {
     }
 
     var movingForward = true
-    private(set) var lastHomePage = 0
+    private(set) var lastWidgetsPage = 0
+    private(set) var lastGroupsPage = 0
     private let home: Bool
     var snapshot: Snapshot
     var past: [Snapshot] = []
@@ -34,11 +35,13 @@ struct BoardState {
     }
 
     mutating func indexSites() {
-        lastHomePage = 0
+        lastWidgetsPage = 0
+        lastGroupsPage = 0
         sites.removeAll(keepingCapacity: true)
         searchKeys.removeAll(keepingCapacity: true)
         for (index, page) in book.pages.enumerated() {
-            if home && page.hasHomeContent { lastHomePage = index }
+            if home && !page.widgets.isEmpty { lastWidgetsPage = index }
+            if home && page.hasHomeGroups { lastGroupsPage = index }
             for group in page.groups {
                 for item in group.items {
                     guard case .site(let site) = item.target, let url = BoardSite.url(site.address) else { continue }
@@ -150,13 +153,23 @@ extension Session {
         return pages[page]
     }
 
-    var hasHomeContent: Bool { homePage?.hasHomeContent == true }
+    // Filtering is for rendering only. Editors always operate on the full
+    // book so editing a note can never erase hidden groups, or vice versa.
+    var visibleHomePage: BoardPage? {
+        guard var surface = homePage else { return nil }
+        let visible = preferences.elements
+        if !visible.groups { surface.groups = [] }
+        if !visible.widgets && !surface.widgets.isEmpty { surface.widgets = [] }
+        return surface.hasHomeContent ? surface : nil
+    }
+
+    var hasHomeContent: Bool { visibleHomePage != nil }
     var surfacePage: BoardPage? { atHome ? homePage : currentBoard }
     var canEditSurface: Bool { atHome ? !readOnly && homeState != nil : canEditBoards }
 
     func website(_ id: String) -> BoardState.Location? {
         guard id.hasPrefix("site:") else { return nil }
-        return homeState?.sites[id] ?? boardState?.sites[id]
+        return (preferences.elements.groups ? homeState?.sites[id] : nil) ?? boardState?.sites[id]
     }
 
     func locateTitle(_ id: String) -> Phrase {
@@ -190,7 +203,7 @@ extension Session {
     }
 
     func addHomeShortcut(_ app: Installed, group: UUID? = nil) {
-        guard atHome, canEditSurface, !modal, apps[app.id] != nil else { return }
+        guard atHome, preferences.elements.groups, canEditSurface, !modal, apps[app.id] != nil else { return }
         prepareHomePage()
         guard let target = group ?? homePage?.groups.first?.id else { return }
         let item = BoardItem(target: .app(BoardApp(app)))

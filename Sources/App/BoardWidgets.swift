@@ -51,6 +51,10 @@ struct BoardWidgets: View {
     private func card(_ widget: BoardWidget) -> some View {
         widgetView(widget)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if session.preferences.elements.cards { cardBackground(widget) }
+            }
+            .contentShape(Rectangle())
             .contextMenu {
                 if widget == .week {
                     Button { session.showCalendarSettings() } label: {
@@ -70,6 +74,29 @@ struct BoardWidgets: View {
                     Button(session.t(.boardHideWidget)) { session.toggleWidget(widget) }
                 }
             }
+    }
+
+    // Keep controls, popovers and hit regions identical with or without cards.
+    private func cardBackground(_ widget: BoardWidget) -> some View {
+        let small = page.usesCompactWidgets
+        let shape = RoundedRectangle(cornerRadius: small ? 15 : 19, style: .continuous)
+        return shape.fill(Theme.surface.opacity(small ? 0.048 : 0.055))
+            .overlay {
+                if widget == .disks || widget == .folders {
+                    let disk = widget == .disks
+                    shape.fill(RadialGradient(colors: [session.tint.opacity(disk ? 0.12 : 0.09), .clear],
+                                              center: disk ? .topTrailing : .bottom,
+                                              startRadius: 0, endRadius: disk ? 166 : 154))
+                } else if !small && widget == .note {
+                    shape.fill(LinearGradient(colors: [session.tint.opacity(0.075), .clear],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else if !small && widget == .clock {
+                    shape.fill(RadialGradient(colors: [session.tint.opacity(0.24), session.tint.opacity(0.04), .clear],
+                                              center: .trailing, startRadius: 6, endRadius: 205))
+                }
+            }
+            .overlay(shape.strokeBorder(Theme.line))
+            .allowsHitTesting(false)
     }
 
     @ViewBuilder private func widgetView(_ widget: BoardWidget) -> some View {
@@ -112,7 +139,7 @@ struct BoardWidgets: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
         }
-        .buttonStyle(Press(fill: Theme.surface.opacity(0.055), radius: 19, border: Theme.line))
+        .buttonStyle(Press(radius: 19))
         .disabled(session.readOnly)
         .help(page.note.isEmpty ? session.t(.boardEmptyNote) : page.note)
         .accessibilityLabel(title).accessibilityValue(page.note)
@@ -134,8 +161,7 @@ private struct BoardClock: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Button { launch(.clock) } label: {
-                RadialGradient(colors: [tint.opacity(0.24), tint.opacity(0.04), .clear],
-                               center: .trailing, startRadius: 6, endRadius: 205)
+                Color.clear
                     .overlay(alignment: .trailing) {
                         OrbitDial(date: date, tint: tint)
                             .frame(width: 124, height: 136)
@@ -145,7 +171,7 @@ private struct BoardClock: View {
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
             }
-            .buttonStyle(Press(fill: Theme.surface.opacity(0.055), radius: 19, border: Theme.line))
+            .buttonStyle(Press(radius: 19))
             .help(clockTitle).accessibilityLabel(clockTitle)
             .accessibilityValue(date.formatted(date: .omitted, time: .shortened))
             Group {
@@ -262,7 +288,6 @@ private struct BoardNote: View {
         }
         .padding(.horizontal, 19).padding(.vertical, compact ? 10 : 19)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LinearGradient(colors: [tint.opacity(0.075), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 
     private var indicator: some View {

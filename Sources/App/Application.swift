@@ -113,7 +113,7 @@ final class LauncherWindow: NSWindow {
         if session.showingSettings {
             if event.type == .keyDown && Int(event.keyCode) == kVK_Escape {
                 if !event.isARepeat {
-                    if session.settingsDetail { session.pane = .general }
+                    if let parent = session.settingsParent { session.pane = parent }
                     else { session.toggleSettings() }
                 }
                 return
@@ -166,6 +166,10 @@ final class LauncherWindow: NSWindow {
         if key == kVK_Escape && modifiers.isEmpty {
             if !event.isARepeat {
                 pointer.editingSearch = false
+                if session.preferences.windowMode == .appsOnly && field != nil && session.query.isEmpty && !session.modal {
+                    makeFirstResponder(nil)
+                    return
+                }
                 // End editing before clearing the model. Otherwise a fast Esc can
                 // leave uncommitted text in AppKit until the next keystroke.
                 if field != nil, !session.modal, !session.query.isEmpty, session.marked.isEmpty {

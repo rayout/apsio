@@ -188,6 +188,8 @@ struct HomeGrid: View {
 
 private struct BoardSection: View {
     @ObservedObject var session: Session
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @ViewState private var hovered = false
     let page: BoardPage
     let group: BoardGroup
     var home = false
@@ -224,6 +226,8 @@ private struct BoardSection: View {
         .background(session.hovering == .homeGroup(group.id) ? session.tint.opacity(0.13) : .clear,
                     in: RoundedRectangle(cornerRadius: 16))
         .modifier(BoardDrop(session: session, group: group.id, anchor: nil))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 
     private var title: some View {
@@ -256,6 +260,13 @@ private struct BoardSection: View {
 
     @ViewBuilder private var controls: some View {
         if session.canEditSurface {
+            let visible = !session.preferences.windowMode.simplified || hovered || voiceOver
+            groupControls.opacity(visible ? 1 : 0).allowsHitTesting(visible)
+        }
+    }
+
+    private var groupControls: some View {
+        HStack(spacing: 10) {
             Menu {
                 BoardAddItems(session: session, group: group.id)
             } label: { actionIcon("plus") }

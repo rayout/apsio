@@ -24,7 +24,7 @@ struct SettingsView: View {
 
             HStack(spacing: 4) {
                 ForEach([Phrase.general, .design, .gridOptions, .motion, .updates], id: \.self) { tab in
-                    let selected = session.pane == tab || (tab == .general && session.settingsDetail)
+                    let selected = session.pane == tab || tab == session.settingsParent
                     Button {
                         session.recording = false
                         session.pane = tab
@@ -50,6 +50,7 @@ struct SettingsView: View {
                 case .trackpad: TrackpadSettings(session: session)
                 case .calendarEvents: CalendarSettings(session: session)
                 case .design: design
+                case .viewOptions: WindowElementsView(session: session)
                 case .gridOptions: grid
                 case .motion: motion
                 case .updates: UpdateSettings(session: session, updates: updates)
@@ -59,9 +60,9 @@ struct SettingsView: View {
             .frame(minHeight: 287, alignment: .top)
             divider
             HStack {
-                if session.settingsDetail {
-                    Button { session.pane = .general } label: {
-                        Label(session.t(.general), systemImage: "chevron.left").foregroundStyle(Theme.muted)
+                if let parent = session.settingsParent {
+                    Button { session.pane = parent } label: {
+                        Label(session.t(parent), systemImage: "chevron.left").foregroundStyle(Theme.muted)
                             .padding(.horizontal, 8).frame(height: 32)
                     }
                     .buttonStyle(Press())
@@ -227,7 +228,9 @@ struct SettingsView: View {
     }
 
     private var design: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
+            WindowModePicker(session: session)
+            divider
             VStack(alignment: .leading, spacing: 12) {
                 rowTitle(.appearance, "circle.lefthalf.filled")
                 HStack(spacing: 12) {
@@ -253,19 +256,6 @@ struct SettingsView: View {
                 }.labelsHidden().frame(width: 156)
                 Text("\(Int((session.preferences.desktop.opacity * 100).rounded()))%")
                     .foregroundStyle(Theme.muted).monospacedDigit().frame(width: 43)
-            }
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    rowTitle(.compactHeader, "rectangle.topthird.inset.filled")
-                    Text(session.t(.compactHeaderHint))
-                        .font(.callout).foregroundStyle(Theme.muted).padding(.leading, 28)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-                Toggle(session.t(.compactHeader), isOn: $session.preferences.compactHeader)
-                    .toggleStyle(.switch).labelsHidden()
-                    .accessibilityLabel(session.t(.compactHeader))
-                    .accessibilityHint(session.t(.compactHeaderHint))
             }
         }
     }

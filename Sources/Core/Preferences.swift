@@ -141,18 +141,100 @@ struct MotionOptions: Codable, Equatable {
     }
 }
 
+enum LauncherMode: String, CaseIterable {
+    case standard, compact, minimal, appsOnly
+
+    var title: Phrase {
+        switch self {
+        case .standard: return .viewStandard
+        case .compact: return .viewCompact
+        case .minimal: return .viewMinimal
+        case .appsOnly: return .viewAppsOnly
+        }
+    }
+
+    var simplified: Bool { self == .minimal || self == .appsOnly }
+}
+
+/// Visibility is independent of Layout and BoardBook. The two original
+/// headers share the user's previous choices, as they did before presets.
+struct WindowElements: Codable, Equatable {
+    var favorites = true
+    var recents = true
+    var labels = true
+    var widgets = true
+    var groups = true
+    var hints = true
+    var cards = true
+}
+
 struct Preferences: Equatable {
     var desktop = DesktopOptions()
     var motion = MotionOptions()
     var language: Language = .system
     var theme: Appearance = .dark
     var iconSize: Double = 76
-    var showLabels = true
-    var showRecents = true
-    var compactHeader = false
+    var windowMode: LauncherMode = .standard {
+        didSet { rememberInitialElements() }
+    }
+    private var classic = WindowElements()
+    private var minimal: WindowElements?
+    private var appsOnly: WindowElements?
+
+    // Inherit e.g. hidden labels on first use. Later edits to the classic
+    // toolbar should not silently change a simple layout the user has seen.
+    private mutating func rememberInitialElements() {
+        if windowMode == .minimal && minimal == nil { minimal = elements(for: .minimal) }
+        if windowMode == .appsOnly && appsOnly == nil { appsOnly = elements(for: .appsOnly) }
+    }
+
+    func elements(for mode: LauncherMode) -> WindowElements {
+        switch mode {
+        case .standard, .compact: return classic
+        case .minimal:
+            var basic = classic
+            basic.hints = false
+            basic.cards = false
+            return minimal ?? basic
+        case .appsOnly:
+            return appsOnly ?? WindowElements(favorites: false, recents: false, labels: classic.labels,
+                                               widgets: false, groups: false, hints: false, cards: false)
+        }
+    }
+
+    var elements: WindowElements {
+        get { elements(for: windowMode) }
+        set {
+            switch windowMode {
+            case .standard, .compact: classic = newValue
+            case .minimal: minimal = newValue
+            case .appsOnly: appsOnly = newValue
+            }
+        }
+    }
+    var showLabels: Bool {
+        get { elements.labels }
+        set { elements.labels = newValue }
+    }
+    var showRecents: Bool {
+        get { elements.recents }
+        set { elements.recents = newValue }
+    }
+    var compactHeader: Bool {
+        get { windowMode != .standard }
+        set { windowMode = newValue ? .compact : .standard }
+    }
+    var hideHomeExtras: Bool {
+        get { !elements.widgets && !elements.groups }
+        set {
+            var options = elements
+            options.widgets = !newValue
+            options.groups = !newValue
+            elements = options
+        }
+    }
     var showCalendarEvents = false
     var showBoards = false
-    var hideHomeExtras = false
     var automaticUpdateChecks = false
     var trackpadEnabled = false
     var spreadToHide = false
@@ -183,10 +265,25 @@ struct Preferences: Equatable {
         let size = defaults.double(forKey: "gridIconSize")
         if Self.sizes.contains(size) { iconSize = size }
         fullscreen = defaults.bool(forKey: "fullscreen")
-        compactHeader = defaults.bool(forKey: "compactHeader")
+        windowMode = defaults.bool(forKey: "compactHeader") ? .compact : .standard
+        if let mode = LauncherMode(rawValue: defaults.string(forKey: "launcherMode") ?? ""), mode.simplified {
+            windowMode = mode
+        }
+        func readElements(_ key: String) -> WindowElements? {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(WindowElements.self, from: $0) }
+        }
+        minimal = readElements("minimalElements")
+        appsOnly = readElements("appsOnlyElements")
+        classic = readElements("classicElements") ?? WindowElements()
+        classic.labels = defaults.object(forKey: "showLabels") as? Bool ?? true
+        classic.recents = defaults.object(forKey: "showRecents") as? Bool ?? true
+        if defaults.bool(forKey: "hideHomeExtras") {
+            classic.groups = false
+            classic.widgets = false
+        }
+        rememberInitialElements()
         showCalendarEvents = defaults.bool(forKey: "showCalendarEvents")
         showBoards = defaults.bool(forKey: "showBoards")
-        hideHomeExtras = defaults.bool(forKey: "hideHomeExtras")
         automaticUpdateChecks = defaults.bool(forKey: "automaticUpdateChecks")
         trackpadEnabled = defaults.bool(forKey: "trackpadEnabled")
         spreadToHide = defaults.bool(forKey: "spreadToHide")
@@ -196,8 +293,6 @@ struct Preferences: Equatable {
         let recent = defaults.integer(forKey: "recentDays")
         if Self.rarePeriods.contains(rare) { rareDays = rare }
         if Self.recentPeriods.contains(recent) { recentDays = recent }
-        showLabels = defaults.object(forKey: "showLabels") as? Bool ?? true
-        showRecents = defaults.object(forKey: "showRecents") as? Bool ?? true
     }
 
     func save(to defaults: UserDefaults) {
@@ -207,12 +302,17 @@ struct Preferences: Equatable {
         defaults.set(theme.rawValue, forKey: "appearance")
         defaults.set(iconSize, forKey: "gridIconSize")
         defaults.set(fullscreen, forKey: "fullscreen")
-        defaults.set(showLabels, forKey: "showLabels")
-        defaults.set(showRecents, forKey: "showRecents")
+        defaults.set(classic.labels, forKey: "showLabels")
+        defaults.set(classic.recents, forKey: "showRecents")
         defaults.set(compactHeader, forKey: "compactHeader")
+        defaults.set(windowMode.simplified ? windowMode.rawValue : nil, forKey: "launcherMode")
+        let encoder = JSONEncoder()
+        defaults.set(try? encoder.encode(classic), forKey: "classicElements")
+        defaults.set(minimal.flatMap { try? encoder.encode($0) }, forKey: "minimalElements")
+        defaults.set(appsOnly.flatMap { try? encoder.encode($0) }, forKey: "appsOnlyElements")
         defaults.set(showCalendarEvents, forKey: "showCalendarEvents")
         defaults.set(showBoards, forKey: "showBoards")
-        defaults.set(hideHomeExtras, forKey: "hideHomeExtras")
+        defaults.set(!classic.groups && !classic.widgets, forKey: "hideHomeExtras")
         defaults.set(automaticUpdateChecks, forKey: "automaticUpdateChecks")
         defaults.set(trackpadEnabled, forKey: "trackpadEnabled")
         defaults.set(spreadToHide, forKey: "spreadToHide")
@@ -261,7 +361,9 @@ enum Phrase: String, CaseIterable {
     case dockApps, dockConfigure, dockReplace, dockRestore, dockReplaceHint, dockRestoreHint
     case dockKeepSpotlight, dockRestart, dockMissing, dockConflict, dockUnavailable, dockInstall
     case dockChanged, dockFailure, dockRelogin, dockReplaced, dockRestored
-    case compactHeader, compactHeaderHint
+    case windowView, viewStandard, viewCompact, viewMinimal, viewAppsOnly, viewElements, viewOptions
+    case viewWidgets, viewGroups, viewHints, viewCards, viewSections, viewShowGroups, viewShowWidgets
+    case viewStandardTip, viewCompactTip, viewMinimalTip, viewAppsTip
     case motion, motionSpeed, motionAuto, motionSmooth, motionQuick, motionOff
     case motionWindow, motionPages, motionPagesHint, motionFolders, motionPanels, motionReduced
     case updates, automaticChecks, updateHint, checkNow, checking, updateAvailable

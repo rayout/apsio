@@ -58,13 +58,6 @@ struct FolderWidget: View {
         }
         .padding(.horizontal, small ? 7 : 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: small ? 15 : 19, style: .continuous)
-            shape.fill(Theme.surface.opacity(0.055))
-                .overlay(shape.fill(RadialGradient(colors: [session.tint.opacity(0.09), .clear],
-                                                    center: .bottom, startRadius: 0, endRadius: 154)))
-                .overlay(shape.strokeBorder(Theme.line))
-        }
         .alert(session.t(.missingFolder), isPresented: $unavailable) {
             Button(session.t(.done), role: .cancel) {}
         }

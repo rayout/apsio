@@ -9,7 +9,7 @@ struct InlineCalendar: View {
     @ViewState private var start: Date?
 
     var body: some View {
-        MonthWidget(session: session, strings: session.strings, tint: session.tint,
+        MonthWidget(session: session, strings: session.strings, tint: session.tint, framed: false,
                     showAgenda: session.preferences.showCalendarEvents ? show : nil,
                     openCalendar: openCalendar)
             .calendarPopover(session: session, presented: $showing, initial: start, openCalendar: openCalendar)

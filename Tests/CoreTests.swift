@@ -95,6 +95,52 @@ struct CoreTests {
         defaults.set(true, forKey: "showLabels")
         try check("Недопустимые параметры заменяются стандартными", Preferences(from: defaults) == Preferences())
 
+        let viewSuite = "Apsio-View-" + UUID().uuidString
+        let viewDefaults = UserDefaults(suiteName: viewSuite)!
+        defer { viewDefaults.removePersistentDomain(forName: viewSuite) }
+        viewDefaults.set(true, forKey: "compactHeader")
+        viewDefaults.set(false, forKey: "showLabels")
+        viewDefaults.set(false, forKey: "showRecents")
+        viewDefaults.set(true, forKey: "hideHomeExtras")
+        var view = Preferences(from: viewDefaults)
+        try check("Обновление сохраняет прежнюю компактную шапку и скрытые элементы",
+                  view.windowMode == .compact && view.hideHomeExtras && !view.showRecents && !view.showLabels)
+        view.windowMode = .minimal
+        try check("Минималистичный вид учитывает отключённые элементы",
+                  !view.elements.cards && !view.elements.hints && !view.showRecents && !view.showLabels && view.hideHomeExtras)
+        view.windowMode = .standard
+        view.showRecents = true
+        view.showLabels = true
+        view.hideHomeExtras = false
+        view.windowMode = .minimal
+        try check("Новый вид запоминает выбор с первого включения",
+                  !view.showRecents && !view.showLabels && view.hideHomeExtras)
+        view.elements.favorites = false
+        view.elements.groups = true
+        let simple = view.elements
+        view.windowMode = .appsOnly
+        try check("Вид с сеткой оставляет подписи и скрывает дополнительные панели",
+                  view.elements == WindowElements(favorites: false, recents: false, labels: true,
+                                                  widgets: false, groups: false, hints: false, cards: false))
+        view.elements.widgets = true
+        view.elements.cards = true
+        view.save(to: viewDefaults)
+        var reopened = Preferences(from: viewDefaults)
+        try check("Выбор вида и элементов пережил перезапуск", reopened == view)
+        reopened.windowMode = .minimal
+        try check("Изменения вида с сеткой не затронули минималистичный", reopened.elements == simple)
+        reopened.windowMode = .compact
+        try check("Обычный и компактный виды сохраняют общие элементы", reopened.elements == WindowElements())
+        reopened.elements.groups = false
+        reopened.save(to: viewDefaults)
+        try check("Скрытие только групп сохраняется отдельно от виджетов", Preferences(from: viewDefaults) == reopened)
+        viewDefaults.set("invalid", forKey: "launcherMode")
+        viewDefaults.set(Data("bad".utf8), forKey: "minimalElements")
+        let recovered = Preferences(from: viewDefaults)
+        try check("Неверные данные одного вида не портят остальные",
+                  recovered.windowMode == .compact && recovered.elements == reopened.elements &&
+                  recovered.elements(for: .appsOnly) == view.elements && !recovered.elements(for: .minimal).hints)
+
         try check("Краткие описания поддерживают все языки приложения",
                   Set(Language.allCases.filter { $0 != .system }.map(\.rawValue)) == ReleaseNotes.languages)
         for language in Language.allCases where language != .system {

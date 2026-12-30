@@ -38,7 +38,8 @@ enum WindowTests {
     static let defaults: UserDefaults = {
         let result = UserDefaults(suiteName: suite)!
         if !restoring { result.set("ru", forKey: "interfaceLanguage") }
-        if arguments.contains("--hidden-check") || arguments.contains("--status-menu-window") {
+        if arguments.contains("--hidden-check") || arguments.contains("--status-menu-window") ||
+           arguments.contains("--view-window") {
             var prefs = Preferences(from: result)
             prefs.desktop.icons = .invisible
             prefs.save(to: result)
@@ -99,6 +100,10 @@ enum WindowTests {
     static var quickButtons: [String: CGRect] = [:]
     static var pageLocations: [Int: [CGRect]] = [:]
     static var pageMotionSwitch = CGRect.zero
+    static var modeFrames: [LauncherMode: CGRect] = [:]
+    static var elementButton = CGRect.zero
+    static var elementSwitches: [Phrase: CGRect] = [:]
+    static var moreFrame = CGRect.zero, sectionsFrame = CGRect.zero
     static var folderButtons: [Int: CGRect] = [:]
     static var calendarFrame: CGRect?
     static var calendarStart: Date?
@@ -873,7 +878,7 @@ enum WindowTests {
     }
 
     // Inspect native menus only inside the fixture. Cancel tracking before returning to the test.
-    private static func menuTitles(_ x: CGFloat, _ y: CGFloat, in window: NSWindow, selecting choice: String? = nil) async throws -> [String] {
+    static func menuTitles(_ x: CGFloat, _ y: CGFloat, in window: NSWindow, selecting choice: String? = nil) async throws -> [String] {
         let center = NotificationCenter.default
         var titles: [String] = []
         let token = center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
@@ -2764,6 +2769,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--view-window") {
+                try await checkWindowModes(window)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Window modes OK")
+                exit(0)
+            }
             if arguments.contains("--page-motion-window") {
                 try await checkPageMotion(window) { key(kVK_PageDown, "\u{f72d}") }
                 try FileManager.default.removeItem(at: store.directory)

@@ -4,35 +4,39 @@ struct BoardAddMenu: View {
     @ObservedObject var session: Session
     private var compact: Bool { session.preferences.compactHeader }
 
-    var body: some View {
-        Menu {
-            if session.atHome {
-                Button(action: session.createFolder) {
-                    Label(session.t(.newFolder), systemImage: "folder.badge.plus")
-                }
-                DividerCommand(session: session)
-                Button { session.editBoard(.favorite) } label: {
-                    Label(session.t(.favorite), systemImage: "star")
-                }
-                Divider()
-                if session.preferences.hideHomeExtras {
-                    Button(session.t(.homeShow)) { session.preferences.hideHomeExtras = false }
-                } else if session.homeState == nil {
-                    Button(session.t(.tryAgain), action: session.loadHome)
-                } else {
-                    addItems
-                    if session.homeState?.book.pages.contains(where: \.hasHomeContent) == true {
-                        Divider()
-                        Button(session.t(.homeHide)) { session.preferences.hideHomeExtras = true }
-                    }
-                }
+    @ViewBuilder var commands: some View {
+        if session.atHome {
+            Button(action: session.createFolder) {
+                Label(session.t(.newFolder), systemImage: "folder.badge.plus")
+            }
+            DividerCommand(session: session)
+            Button { session.editBoard(.favorite) } label: {
+                Label(session.t(.favorite), systemImage: "star")
+            }
+            Divider()
+            if session.preferences.hideHomeExtras {
+                Button(session.t(.homeShow)) { session.preferences.hideHomeExtras = false }
+            } else if session.homeState == nil {
+                Button(session.t(.tryAgain), action: session.loadHome)
             } else {
                 addItems
-                Divider()
-                Button { session.editBoard(.page) } label: {
-                    Label(session.t(.boardNew), systemImage: "plus.rectangle.on.rectangle")
+                if session.homeState?.book.pages.contains(where: \.hasHomeContent) == true {
+                    Divider()
+                    Button(session.t(.homeHide)) { session.preferences.hideHomeExtras = true }
                 }
             }
+        } else {
+            addItems
+            Divider()
+            Button { session.editBoard(.page) } label: {
+                Label(session.t(.boardNew), systemImage: "plus.rectangle.on.rectangle")
+            }
+        }
+    }
+
+    var body: some View {
+        Menu {
+            commands
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "plus").font(.system(size: 15, weight: .medium))
@@ -53,9 +57,23 @@ struct BoardAddMenu: View {
         #endif
     }
     @ViewBuilder private var addItems: some View {
-        BoardAddItems(session: session, group: nil)
-        Divider()
-        Button { session.editBoard(.group) } label: { Label(session.t(.boardNewGroup), systemImage: "square.grid.3x1.below.line.grid.1x2") }
+        if !session.atHome || session.preferences.elements.groups {
+            BoardAddItems(session: session, group: nil)
+            Divider()
+            Button { session.editBoard(.group) } label: {
+                Label(session.t(.boardNewGroup), systemImage: "square.grid.3x1.below.line.grid.1x2")
+            }
+        } else {
+            Button(session.t(.viewShowGroups)) { session.preferences.elements.groups = true }
+        }
+        if !session.atHome || session.preferences.elements.widgets {
+            widgetMenu
+        } else {
+            Button(session.t(.viewShowWidgets)) { session.preferences.elements.widgets = true }
+        }
+    }
+
+    private var widgetMenu: some View {
         Menu {
             ForEach(BoardWidget.allCases, id: \.self) { widget in
                 Toggle(session.t(widget.title), isOn: Binding(
@@ -137,28 +155,35 @@ struct BoardPageMenu: View {
     @ObservedObject var session: Session
     private var compact: Bool { session.preferences.compactHeader }
 
+    @ViewBuilder var commands: some View {
+        if let page = session.currentBoard {
+            let first = session.boardState?.book.start == page.id
+            ForEach(session.boardState?.book.pages ?? []) { candidate in
+                Button { session.selectBoard(candidate.id) } label: {
+                    if candidate.id == page.id { Label(session.boardTitle(candidate.id), systemImage: "checkmark") }
+                    else { Text(session.boardTitle(candidate.id)) }
+                }
+            }
+            if session.canEditBoards {
+                Divider()
+                Toggle(session.t(.boardStart), isOn: Binding(get: { first }, set: { _ in session.toggleStartBoard() }))
+                Button(session.t(.boardRename)) { session.editBoard(.page, target: page.id) }
+                Button(session.t(.boardNew)) { session.editBoard(.page) }
+                if session.boardCount > 1 {
+                    Divider()
+                    Button(session.t(.shiftLeft)) { session.nudgeBoard(-1) }.disabled(session.boardNumber == 0)
+                    Button(session.t(.shiftRight)) { session.nudgeBoard(1) }.disabled(session.boardNumber + 1 == session.boardCount)
+                    Button(session.t(.boardDelete), role: .destructive) { session.editBoard(.deletePage, target: page.id) }
+                }
+            }
+        }
+    }
+
     var body: some View {
         if let page = session.currentBoard {
             let first = session.boardState?.book.start == page.id
             Menu {
-                ForEach(session.boardState?.book.pages ?? []) { candidate in
-                    Button { session.selectBoard(candidate.id) } label: {
-                        if candidate.id == page.id { Label(session.boardTitle(candidate.id), systemImage: "checkmark") }
-                        else { Text(session.boardTitle(candidate.id)) }
-                    }
-                }
-                if session.canEditBoards {
-                    Divider()
-                    Toggle(session.t(.boardStart), isOn: Binding(get: { first }, set: { _ in session.toggleStartBoard() }))
-                    Button(session.t(.boardRename)) { session.editBoard(.page, target: page.id) }
-                    Button(session.t(.boardNew)) { session.editBoard(.page) }
-                    if session.boardCount > 1 {
-                        Divider()
-                        Button(session.t(.shiftLeft)) { session.nudgeBoard(-1) }.disabled(session.boardNumber == 0)
-                        Button(session.t(.shiftRight)) { session.nudgeBoard(1) }.disabled(session.boardNumber + 1 == session.boardCount)
-                        Button(session.t(.boardDelete), role: .destructive) { session.editBoard(.deletePage, target: page.id) }
-                    }
-                }
+                commands
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: first ? "pin.fill" : "rectangle.stack")

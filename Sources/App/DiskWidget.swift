@@ -71,13 +71,6 @@ struct DiskWidget: View {
         }
         .padding(.horizontal, small ? 12 : 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: small ? 15 : 19, style: .continuous)
-            shape.fill(Theme.surface.opacity(0.055))
-                .overlay(shape.fill(RadialGradient(colors: [session.tint.opacity(0.12), .clear],
-                                                    center: .topTrailing, startRadius: 0, endRadius: 166)))
-                .overlay(shape.strokeBorder(Theme.line))
-        }
         .disabled(working)
         .task(id: revision) {
             let list = await Self.service.snapshot()

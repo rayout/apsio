@@ -39,9 +39,14 @@ final class Session: ObservableObject {
     var manualCount: Int { counts[Layout.rare] ?? 0 }
     var itemCount: Int { searching || catalogView ? items.count : (counts[group] ?? 0) }
     private(set) var favoriteIDs: [String] = []
-    var showsQuickStrip: Bool {
-        !searching && !onBoard && (!favoriteIDs.isEmpty || (atHome && preferences.showRecents))
+    var showsRecentStrip: Bool {
+        atHome && preferences.showRecents && (!preferences.windowMode.simplified || !lastOpenedIDs.isEmpty)
     }
+    var showsFavoriteStrip: Bool {
+        !searching && !onBoard && preferences.elements.favorites &&
+            (!favoriteIDs.isEmpty || (!preferences.windowMode.simplified && showsRecentStrip))
+    }
+    var showsQuickStrip: Bool { showsRecentStrip || showsFavoriteStrip }
     private var lastNamedPage = 0
     var maxNamedPage: Int { atHome ? lastNamedPage : 0 }
     func pageTitle(_ number: Int) -> String {
@@ -135,8 +140,11 @@ final class Session: ObservableObject {
     var applyShortcut: (KeyBinding, Bool) -> Phrase? = { _, _ in nil }
     var backupAction: (Bool) -> Void = { _ in }
     var openDocuments: ([URL], Installed, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
-    var canUndo: Bool { !readOnly && (onBoard ? boardState?.past.isEmpty == false : !previous.isEmpty) }
-    var canRedo: Bool { !readOnly && (onBoard ? boardState?.future.isEmpty == false : !following.isEmpty) }
+    private func availableEdit(in edits: [Edit]) -> Int? {
+        edits.lastIndex { !$0.isHome || homeState != nil }
+    }
+    var canUndo: Bool { !readOnly && (onBoard ? boardState?.past.isEmpty == false : availableEdit(in: previous) != nil) }
+    var canRedo: Bool { !readOnly && (onBoard ? boardState?.future.isEmpty == false : availableEdit(in: following) != nil) }
     var orderedSelection: [String] { marked.isEmpty ? [] : items.filter(marked.contains) }
     var shortcutName: String { preferences.desktop.hotkey.display(strings) }
     private var dates: AppDates
@@ -260,21 +268,34 @@ final class Session: ObservableObject {
     var checkAppsGesture: () -> Void = {}
     @Published var trackpadFeedback: Phrase?
     var retryTrackpad: () -> Void = {}
-    var settingsDetail: Bool { pane == .dockApps || pane == .trackpad || pane == .calendarEvents }
+    var settingsParent: Phrase? {
+        switch pane {
+        case .viewOptions: return .design
+        case .dockApps, .trackpad, .calendarEvents: return .general
+        default: return nil
+        }
+    }
+    var settingsDetail: Bool { settingsParent != nil }
     @Published var preferences: Preferences {
         didSet {
             guard preferences != oldValue else { return }
             contentVersion &+= 1
+            if preferences.windowMode != oldValue.windowMode && preferences.windowMode == .appsOnly && inBoards {
+                go(Layout.home)
+            }
             if preferences.hideHomeExtras != oldValue.hideHomeExtras {
                 if preferences.hideHomeExtras {
                     homeState = nil
-                    previous.removeAll(where: \.isHome)
-                    following.removeAll(where: \.isHome)
                     if group == Layout.home { boardCursor = nil; boardIssue = nil }
                     boardSearchChanged()
                 } else {
                     loadHome()
                 }
+                page = min(page, pageCount - 1)
+            } else if preferences.elements.groups != oldValue.elements.groups ||
+                      preferences.elements.widgets != oldValue.elements.widgets {
+                if atHome && !preferences.elements.groups { boardCursor = nil }
+                boardSearchChanged()
                 page = min(page, pageCount - 1)
             }
             if preferences.showBoards != oldValue.showBoards {
@@ -359,7 +380,7 @@ final class Session: ObservableObject {
     func toggleSettings() {
         guard editing == nil, boardDraft == nil else { return }
         showingSettings.toggle()
-        if settingsDetail { pane = .general }
+        if let settingsParent { pane = settingsParent }
         recording = false
         keyIssue = nil
         if showingSettings && !shortcutEnabled {
@@ -403,7 +424,7 @@ final class Session: ObservableObject {
     }
 
     var searchPrompt: Phrase {
-        preferences.showBoards || homeState?.sites.isEmpty == false ? .boardSearch : .search
+        preferences.showBoards || (preferences.elements.groups && homeState?.sites.isEmpty == false) ? .boardSearch : .search
     }
 
     private(set) var searching = false
@@ -482,7 +503,8 @@ final class Session: ObservableObject {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         searching = !term.isEmpty
         guard searching else { searchResults = SearchIndex.Results(); return }
-        let sites = (homeState?.searchKeys ?? []) + (boardState?.searchKeys ?? [])
+        let homeSites = preferences.elements.groups ? homeState?.searchKeys : nil
+        let sites = (homeSites ?? []) + (boardState?.searchKeys ?? [])
         searchResults = appIndex.results(for: term, folders: folders, label: label, websites: sites)
     }
 
@@ -503,7 +525,9 @@ final class Session: ObservableObject {
         return children(group)
     }
     var pageCount: Int {
-        let last = atHome ? max(maxNamedPage, homeState?.lastHomePage ?? 0) : 0
+        let visible = preferences.elements
+        let last = atHome ? max(maxNamedPage, visible.widgets ? homeState?.lastWidgetsPage ?? 0 : 0,
+                                visible.groups ? homeState?.lastGroupsPage ?? 0 : 0) : 0
         return max(1 + last, (items.count + pageSize - 1) / pageSize)
     }
     var grid: [String] { Array(items.dropFirst(page * pageSize).prefix(pageSize)) }
@@ -683,7 +707,7 @@ final class Session: ObservableObject {
 
     func reset(checkForUpdates: Bool = false) {
         pendingLaunch = nil
-        let start = boardState?.book.start
+        let start = preferences.windowMode == .appsOnly ? nil : boardState?.book.start
         let target = start == nil ? Layout.home : Self.boards
         let samePage = group == target && page == 0 && query.isEmpty &&
             (start == nil || start == currentBoard?.id)
@@ -768,7 +792,7 @@ final class Session: ObservableObject {
             return
         }
         let list = items
-        if let pageContent = homePage, pageContent.hasHomeGroups, let first = pageContent.shortcuts.first {
+        if preferences.elements.groups, let pageContent = homePage, pageContent.hasHomeGroups, let first = pageContent.shortcuts.first {
             if let active = boardCursor {
                 let next = pageContent.nextShortcut(active, by: by, columns: columns)
                 if next != active || by < 0 {
@@ -1097,7 +1121,8 @@ extension Session {
 
     func history(redo: Bool) {
         if onBoard { boardHistory(redo: redo); return }
-        guard !modal, !readOnly, let next = redo ? following.last : previous.last else { return }
+        guard !modal, !readOnly, let index = availableEdit(in: redo ? following : previous) else { return }
+        let next = redo ? following[index] : previous[index]
         let original: Edit
         switch next {
         case .grid(let value):
@@ -1112,8 +1137,8 @@ extension Session {
             go(Layout.home)
             showPage(min(number, pageCount - 1))
         }
-        if redo { following.removeLast(); previous.append(original) }
-        else { previous.removeLast(); following.append(original) }
+        if redo { following.remove(at: index); previous.append(original) }
+        else { previous.remove(at: index); following.append(original) }
     }
 
     @discardableResult

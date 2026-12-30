@@ -45,7 +45,7 @@ id="local.projectresume.launcher"
 if [[ "${1:-}" == "--window-tests" ]]; then
     app=".build/WindowTests.app"
     id="$id.windowtests"
-    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift Tests/CalendarWindowTests.swift)
+    sources+=(-D WINDOW_TESTS Tests/WindowTests.swift Tests/CalendarWindowTests.swift Tests/WindowModeTests.swift)
     reader_sources+=(-D TRACKPAD_FIXTURE Tests/TrackpadFrames.swift)
 elif [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     mkdir -p .build/distribution

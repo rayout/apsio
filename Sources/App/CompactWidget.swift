@@ -28,11 +28,6 @@ struct CompactWidget: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-            shape.fill(Theme.surface.opacity(0.048))
-                .overlay(shape.strokeBorder(Theme.line))
-        }
     }
 
     private func dateLabel(_ date: Date, short: Bool) -> some View {

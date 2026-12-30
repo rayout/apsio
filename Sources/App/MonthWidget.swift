@@ -6,6 +6,7 @@ struct MonthWidget: View {
     let session: Session
     let strings: Strings
     let tint: Color
+    var framed = true
     var showAgenda: ((Date?) -> Void)? = nil
     let openCalendar: () -> Void
     @ViewState private var browsing: Date?
@@ -36,8 +37,10 @@ struct MonthWidget: View {
             }
         }
         .background {
-            let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
-            shape.fill(Theme.surface.opacity(0.055)).overlay(shape.strokeBorder(Theme.line))
+            if framed {
+                let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+                shape.fill(Theme.surface.opacity(0.055)).overlay(shape.strokeBorder(Theme.line))
+            }
         }
         .onReceive(session.resetViewport) { _ in browsing = nil }
         .onChange(of: session.presentation) { _, _ in browsing = nil }

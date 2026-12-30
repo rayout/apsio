@@ -1,18 +1,27 @@
 import SwiftUI
+import Combine
 
 struct LauncherView: View {
     @ObservedObject var session: Session
     let sessionPointer: GridPointer
     @ObservedObject var updates: UpdateChecker
     @FocusState private var searching: Bool
+    @ViewState private var dragging = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var compact: Bool { session.preferences.compactHeader }
+    private var simplified: Bool { session.preferences.windowMode.simplified }
+    private var appsOnly: Bool { session.preferences.windowMode == .appsOnly }
+    private var centeredPages: Bool {
+        guard !session.preferences.elements.hints, session.marked.isEmpty, session.notice == nil else { return false }
+        if session.atHome && !session.preferences.hideHomeExtras && session.homeState == nil { return false }
+        return !(session.atHome || session.onBoard) || session.boardIssue == nil
+    }
 
     var body: some View {
         ZStack {
             NightSky().opacity(session.preferences.desktop.opacity)
             VStack(spacing: 0) {
-                toolbar.frame(height: compact ? 54 : 71)
+                toolbar.frame(height: appsOnly ? 40 : (compact ? 54 : 71))
                 if !compact { navigation.frame(height: 51) }
                 if !session.searching && (session.rareSection || session.group == Session.recent) {
                     SmartBar(session: session).frame(height: 40)
@@ -23,9 +32,14 @@ struct LauncherView: View {
                 Color.clear.frame(height: compact ? 5 : 9)
                 if session.onBoard {
                     BoardView(session: session)
-                    BoardFooter(session: session).frame(height: compact ? 42 : 55)
                 } else {
                     ApplicationGrid(session: session, pointer: sessionPointer)
+                }
+                if centeredPages {
+                    pageIndicator.frame(height: 30)
+                } else if session.onBoard {
+                    BoardFooter(session: session).frame(height: compact ? 42 : 55)
+                } else {
                     footer.frame(height: compact ? 42 : 55)
                 }
             }
@@ -57,6 +71,7 @@ struct LauncherView: View {
         .gridSurface(sessionPointer)
         .environment(\.locale, Locale(identifier: session.strings.language.rawValue))
         .ignoresSafeArea()
+        .onReceive(sessionPointer.$preview.map { $0 != nil }.removeDuplicates()) { dragging = $0 }
         .onChange(of: session.focusRequest) { _, _ in searching = true }
         .onChange(of: searching) { _, focused in
             if !focused { sessionPointer.editingSearch = false }
@@ -82,77 +97,19 @@ struct LauncherView: View {
                     .padding(.leading, 60)
                 }
                 Spacer()
-                if compact { compactContext }
-                if session.onBoard || session.atHome {
-                    BoardAddMenu(session: session)
-                } else {
-                    let site = session.inBoards
-                    let label = session.t(site ? .boardAddSite : .newFolder)
-                    Button(action: site ? session.startWebsite : session.createFolder) {
-                        HStack(spacing: 7) {
-                            Image(systemName: site ? "globe" : "folder.badge.plus").font(.system(size: 15))
-                            if !compact { Text(label).font(.system(size: 13, weight: .medium)) }
-                        }
-                        .padding(.horizontal, compact ? 0 : 12).frame(minWidth: 34, minHeight: 34)
-                    }
-                    .buttonStyle(toolbarStyle)
-                    .foregroundStyle(compact ? Theme.muted : Theme.text)
-                    .accessibilityLabel(label)
-                    .disabled(session.readOnly || (site && !session.canEditBoards))
-                    .help(session.t(site ? .boardAddSite : .createFolder) + "  ⌘N")
-                }
-                Button {
-                    if unreadRelease != nil { session.pane = .updates }
-                    session.toggleSettings()
-                } label: {
-                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
-                        .frame(width: 34, height: 34)
-                }
-                .buttonStyle(toolbarStyle)
-                .foregroundStyle(compact ? Theme.muted : Theme.text)
-                .overlay(alignment: .topTrailing) {
-                    if unreadRelease != nil {
-                        UpdateDot(tint: session.tint).padding(2)
-                    }
-                }
-                .help(settingsHelp)
-                .accessibilityLabel(settingsTitle)
-                Menu {
-                    if session.atHome {
-                        Menu {
-                            PopularityMenu(session: session).pickerStyle(.inline)
-                        } label: { Label(session.t(.popularity), systemImage: "arrow.up.arrow.down") }
-                        Divider()
-                    }
-                    Button(session.t(.rescan)) { Icons.clear(); session.refresh() }
-                    Button(session.t(.undoLayout)) { session.history(redo: false) }.disabled(!session.canUndo)
-                    Button(session.t(.redoLayout)) { session.history(redo: true) }.disabled(!session.canRedo)
-                    Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)
-                    if !session.onBoard {
-                        if !session.atHome { DividerCommand(session: session) }
-                        if session.canArrange && session.items.contains(where: Layout.isGap) {
-                            Button(session.t(.compact)) { session.pack() }
-                        }
-                        Divider()
-                        Button(session.t(.exportLayout)) { session.backupAction(false) }.disabled(session.locked)
-                        Button(session.t(.importLayout)) { session.backupAction(true) }.disabled(session.readOnly)
-                        if session.layout.titles[session.group] != nil && !session.readOnly {
-                            Button(session.t(.renameFolderMenu)) { session.begin(.rename(session.group)) }
-                            Button(session.t(.dissolveFolderMenu)) { session.begin(.dissolve(session.group)) }
-                        }
-                    }
-                    Divider()
-                    Button(session.t(.hide)) { session.hide() }
-                    Button(session.t(.quit)) { NSApp.terminate(nil) }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).frame(width: 30, height: 32)
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel(session.t(.actions))
-                .help(session.t(.actions))
+                if compact && (!simplified || session.searching) { compactContext }
+                if !appsOnly && (!simplified || !session.searching) { addControl }
+                if !simplified { settingsButton }
+                actionsMenu
             }
+            searchField
+        }
+        .padding(.top, compact ? 1 : 5)
+    }
+
+    private var searchField: some View {
+        let visible = !appsOnly || searching || !session.query.isEmpty
+        return Group {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
                 TextField(session.t(session.searchPrompt), text: $session.query).textFieldStyle(.plain)
@@ -172,14 +129,25 @@ struct LauncherView: View {
             .background {
                 Capsule().fill(Theme.input).onTapGesture { searching = true }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ApsioGrid")) } action: {
-                sessionPointer.searchFrame = $0
-            }
             .overlay(Capsule().strokeBorder(searching ? session.tint.opacity(0.55) : Theme.line).allowsHitTesting(false))
+            .opacity(visible ? 1 : 0)
+            .accessibilityHidden(!visible)
+            .allowsHitTesting(visible)
+            .background {
+                if visible {
+                    Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("ApsioGrid")) } action: {
+                        sessionPointer.searchFrame = $0
+                    }
+                    .onDisappear {
+                        sessionPointer.searchFrame = .null
+                        sessionPointer.editingSearch = false
+                    }
+                }
+            }
             .overlay {
                 // Keep the drop area measurable even for a fast drag. Covering the
                 // search field temporarily leaves the grid and search focus intact.
-                if !session.showsQuickStrip && !session.onBoard {
+                if session.preferences.elements.favorites && !session.showsFavoriteStrip && !session.onBoard {
                     Color.clear
                         .overlay {
                             if session.offeringFavorites {
@@ -195,7 +163,159 @@ struct LauncherView: View {
                 }
             }
         }
-        .padding(.top, compact ? 1 : 5)
+    }
+
+    @ViewBuilder private var addControl: some View {
+        if session.onBoard || session.atHome {
+            BoardAddMenu(session: session)
+        } else {
+            let site = session.inBoards
+            let label = session.t(site ? .boardAddSite : .newFolder)
+            Button(action: site ? session.startWebsite : session.createFolder) {
+                HStack(spacing: 7) {
+                    Image(systemName: site ? "globe" : "folder.badge.plus").font(.system(size: 15))
+                    if !compact { Text(label).font(.system(size: 13, weight: .medium)) }
+                }
+                .padding(.horizontal, compact ? 0 : 12).frame(minWidth: 34, minHeight: 34)
+            }
+            .buttonStyle(toolbarStyle)
+            .foregroundStyle(compact ? Theme.muted : Theme.text)
+            .accessibilityLabel(label)
+            .disabled(session.readOnly || (site && !session.canEditBoards))
+            .help(session.t(site ? .boardAddSite : .createFolder) + "  ⌘N")
+        }
+    }
+
+    private var settingsButton: some View {
+        Button {
+            if unreadRelease != nil { session.pane = .updates }
+            session.toggleSettings()
+        } label: {
+            Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
+                .frame(width: 34, height: 34)
+        }
+        .buttonStyle(toolbarStyle)
+        .foregroundStyle(compact ? Theme.muted : Theme.text)
+        .overlay(alignment: .topTrailing) {
+            if unreadRelease != nil {
+                UpdateDot(tint: session.tint).padding(2)
+            }
+        }
+        .help(settingsHelp)
+        .accessibilityLabel(settingsTitle)
+    }
+
+    private var actionsMenu: some View {
+        Menu {
+            if simplified { simpleCommands }
+            if session.atHome {
+                Menu {
+                    PopularityMenu(session: session).pickerStyle(.inline)
+                } label: { Label(session.t(.popularity), systemImage: "arrow.up.arrow.down") }
+                Divider()
+            }
+            Button(session.t(.rescan)) { Icons.clear(); session.refresh() }
+            Button(session.t(.undoLayout)) { session.history(redo: false) }.disabled(!session.canUndo)
+            Button(session.t(.redoLayout)) { session.history(redo: true) }.disabled(!session.canRedo)
+            Toggle(session.t(.lockLayout), isOn: $session.preferences.desktop.locked)
+            if !session.onBoard {
+                if !session.atHome { DividerCommand(session: session) }
+                if session.canArrange && session.items.contains(where: Layout.isGap) {
+                    Button(session.t(.compact)) { session.pack() }
+                }
+                Divider()
+                Button(session.t(.exportLayout)) { session.backupAction(false) }.disabled(session.locked)
+                Button(session.t(.importLayout)) { session.backupAction(true) }.disabled(session.readOnly)
+                if session.layout.titles[session.group] != nil && !session.readOnly {
+                    Button(session.t(.renameFolderMenu)) { session.begin(.rename(session.group)) }
+                    Button(session.t(.dissolveFolderMenu)) { session.begin(.dissolve(session.group)) }
+                }
+            }
+            Divider()
+            Button(session.t(.hide)) { session.hide() }
+            Button(session.t(.quit)) { NSApp.terminate(nil) }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).frame(width: 30, height: 32)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(session.t(.actions))
+        .help(simplified && unreadRelease != nil ? settingsHelp : session.t(.actions))
+        .overlay(alignment: .topTrailing) {
+            if simplified && unreadRelease != nil { UpdateDot(tint: session.tint).allowsHitTesting(false) }
+        }
+        #if WINDOW_TESTS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.moreFrame = $0 }
+        #endif
+    }
+
+    @ViewBuilder private var simpleCommands: some View {
+        Button { session.toggleSettings() } label: {
+            Label(session.t(.settingsMenu), systemImage: "gearshape")
+        }
+        if let release = unreadRelease {
+            Button(session.t(.updateAvailable, release.version)) {
+                session.pane = .updates
+                session.toggleSettings()
+            }
+        }
+        if appsOnly {
+            Button(session.t(.find)) { session.focusRequest += 1 }
+            Menu(session.t(.viewSections)) { sectionCommands }
+            if session.atHome || session.onBoard {
+                Menu(session.t(.boardAdd)) { BoardAddMenu(session: session).commands }
+                    .disabled(session.atHome ? session.readOnly : !session.canEditBoards)
+            } else {
+                Button(session.t(session.inBoards ? .boardAddSite : .newFolder),
+                       action: session.inBoards ? session.startWebsite : session.createFolder)
+                    .disabled(session.readOnly || (session.inBoards && !session.canEditBoards))
+            }
+        }
+        if session.atHome { Menu(session.t(.movePages)) { PageMenu(session: session).commands } }
+        if session.onBoard { Menu(session.t(.movePages)) { BoardPageMenu(session: session).commands } }
+        Divider()
+    }
+
+    private var sectionName: Phrase {
+        switch session.section {
+        case Session.all: return .all
+        case Session.recent: return .recent
+        case Layout.rare: return .rare
+        case Session.boards: return .boards
+        default: return .home
+        }
+    }
+
+    @ViewBuilder private var sectionCommands: some View {
+        sectionItem(Layout.home, .home, "square.grid.2x2")
+        sectionItem(Session.all, .all, "square.grid.3x3")
+        sectionItem(Layout.rare, .rare, "archivebox")
+        sectionItem(Session.recent, .recent, "sparkles")
+        if session.preferences.showBoards { sectionItem(Session.boards, .boards, "rectangle.3.group") }
+    }
+
+    private func sectionItem(_ id: String, _ key: Phrase, _ icon: String) -> some View {
+        Button { searching = false; session.openSection(id) } label: {
+            Label(session.t(key), systemImage: session.section == id ? "checkmark" : icon)
+        }
+    }
+
+    private var sectionMenu: some View {
+        Menu { sectionCommands } label: {
+            HStack(spacing: 7) {
+                Text(session.t(sectionName)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    .foregroundStyle(Theme.text)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(session.tint)
+            }
+            .padding(.horizontal, 6).frame(height: 34)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel(session.t(.viewSections) + " · " + session.t(sectionName))
+        .help(session.t(.viewSections))
+        #if WINDOW_TESTS
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { WindowTests.sectionsFrame = $0 }
+        #endif
     }
 
     private var unreadRelease: Release? {
@@ -241,6 +361,13 @@ struct LauncherView: View {
                 Text(count).font(.system(size: 12, weight: .medium)).monospacedDigit()
             } else if let parent = session.parent(of: session.group) {
                 folderBack(parent)
+            } else if simplified {
+                if dragging {
+                    section(Layout.home, session.t(.home), "square.grid.2x2.fill")
+                    section(Layout.rare, session.t(.rare), "archivebox")
+                } else if !appsOnly || !session.atHome {
+                    sectionMenu
+                }
             } else {
                 sections
             }
@@ -424,6 +551,45 @@ struct LauncherView: View {
         }
     }
 
+    // Keep the drop targets still while contextual feedback is visible.
+    // Marked selections and failures always use the full, actionable footer.
+    private var pageIndicator: some View {
+        let board = session.onBoard
+        let boardPages = board ? session.boardState?.book.pages ?? [] : []
+        let count = board ? boardPages.count : session.pageCount
+        let current = board ? session.boardNumber : session.page
+        let lower = max(0, min(current - 3, count - 7))
+        return ZStack {
+            if count > 1 {
+                HStack(spacing: 0) {
+                    ForEach(lower..<min(lower + 7, count), id: \.self) { number in
+                        let title = board ? boardPages[number].name ?? session.t(.boardToday) : session.pageTitle(number)
+                        Button { session.showPage(number) } label: {
+                            Capsule().fill(current == number ? session.tint : Theme.muted.opacity(0.44))
+                                .frame(width: current == number ? 16 : 5, height: 5)
+                                .frame(width: 24, height: 26).contentShape(Rectangle())
+                        }
+                        .buttonStyle(Press(fill: session.hovering == .page(number) ? session.tint.opacity(0.2) : .clear))
+                        .accessibilityLabel(title).help(title)
+                        .accessibilityAddTraits(current == number ? .isSelected : [])
+                        .gridTarget(.page(number))
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                if session.searching { keyboardHint }
+                if session.hovering != nil {
+                    Image(systemName: "hand.draw")
+                    Text(hint(for: session.selection)).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+            .frame(maxWidth: 300, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+        }
+    }
+
     private var footer: some View {
         HStack(spacing: 6) {
             if !session.marked.isEmpty, let first = session.orderedSelection.first {
@@ -585,22 +751,26 @@ private struct PageMenu: View {
     @ObservedObject var session: Session
     private var compact: Bool { session.preferences.compactHeader }
 
+    @ViewBuilder var commands: some View {
+        ForEach(0..<session.pageCount, id: \.self) { number in
+            Button { session.showPage(number) } label: {
+                if session.page == number { Label(session.pageTitle(number), systemImage: "checkmark") }
+                else { Text(session.pageTitle(number)) }
+            }
+        }
+        if !session.readOnly {
+            Divider()
+            Button(session.t(.renamePage)) { session.begin(.namePage(session.page)) }
+            Button(session.t(.addPage)) { session.begin(.namePage(session.pageCount)) }
+            if session.layout.pages?[session.page] != nil {
+                Button(session.t(.clearName)) { session.removePageTitle() }
+            }
+        }
+    }
+
     var body: some View {
         Menu {
-            ForEach(0..<session.pageCount, id: \.self) { number in
-                Button { session.showPage(number) } label: {
-                    if session.page == number { Label(session.pageTitle(number), systemImage: "checkmark") }
-                    else { Text(session.pageTitle(number)) }
-                }
-            }
-            if !session.readOnly {
-                Divider()
-                Button(session.t(.renamePage)) { session.begin(.namePage(session.page)) }
-                Button(session.t(.addPage)) { session.begin(.namePage(session.pageCount)) }
-                if session.layout.pages?[session.page] != nil {
-                    Button(session.t(.clearName)) { session.removePageTitle() }
-                }
-            }
+            commands
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "rectangle.stack").font(.system(size: compact ? 15 : 12, weight: .medium))
@@ -649,36 +819,43 @@ private struct FavoriteDropZone: ViewModifier {
 private struct QuickStrip: View {
     @ObservedObject var session: Session
     @ViewState private var showOrder = false
-    private let iconSide: CGFloat = 37
+    private var simplified: Bool { session.preferences.windowMode.simplified }
+    private var iconSide: CGFloat { simplified ? 34 : 37 }
     private let spacing: CGFloat = 6
 
     var body: some View {
         GeometryReader { proxy in
-            let paired = session.atHome && session.preferences.showRecents
+            let paired = session.showsFavoriteStrip && session.showsRecentStrip
             let width = proxy.size.width
             let leftWidth = paired ? floor((width - 1) / 2) : width
             let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
             HStack(spacing: 0) {
-                favorites(width: leftWidth)
-                    .frame(width: paired ? leftWidth : nil, alignment: .leading)
-                    .modifier(FavoriteDropZone(session: session))
-                    .modifier(StripBounds(section: .favorites))
+                if simplified { Spacer(minLength: 0) }
+                if session.showsFavoriteStrip {
+                    favorites(width: leftWidth)
+                        .frame(width: paired && !simplified ? leftWidth : nil, alignment: .leading)
+                        .modifier(FavoriteDropZone(session: session))
+                        .modifier(StripBounds(section: .favorites))
+                }
                 if paired {
-                    Rectangle().fill(Theme.surface.opacity(0.17)).frame(width: 1, height: 26)
+                    Rectangle().fill(Theme.surface.opacity(0.17)).frame(width: 1, height: simplified ? 21 : 26)
+                }
+                if session.showsRecentStrip {
                     recents
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: simplified ? nil : .infinity, alignment: .leading)
                         .modifier(StripBounds(section: .recents))
                 }
+                if simplified { Spacer(minLength: 0) }
             }
-            .background(session.tint.opacity(0.055), in: shape)
-            .overlay(shape.strokeBorder(session.tint.opacity(0.12)).allowsHitTesting(false))
+            .background(session.tint.opacity(simplified ? 0 : 0.055), in: shape)
+            .overlay(shape.strokeBorder(session.tint.opacity(simplified ? 0 : 0.12)).allowsHitTesting(false))
         }
     }
 
     private func heading(_ title: Phrase, symbol: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).foregroundStyle(session.tint)
-            Text(session.t(title)).foregroundStyle(Theme.text)
+            if !simplified { Text(session.t(title)).foregroundStyle(Theme.text) }
         }
         .font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
         .accessibilityElement(children: .ignore).accessibilityLabel(session.t(title))
@@ -687,11 +864,19 @@ private struct QuickStrip: View {
 
     private func favorites(width: CGFloat) -> some View {
         let ids = session.favoriteIDs
-        // Reserve the title, the add button and, only on overflow, a menu for the rest.
-        let capacity = max(1, Int((width - 164) / (iconSide + spacing)))
+        // The small star doubles as the picker in the simplified strip.
+        let capacity = max(1, Int((width - (simplified ? 65 : 164)) / (iconSide + spacing)))
         let limit = ids.count > capacity ? max(1, capacity - 2) : capacity
         return HStack(spacing: spacing) {
-            heading(.favorites, symbol: "star.fill").padding(.trailing, 5)
+            if simplified && !session.readOnly {
+                Button { session.editBoard(.favorite) } label: {
+                    heading(.favorites, symbol: "star.fill").frame(width: 26, height: 30)
+                }
+                .buttonStyle(Press(radius: 8))
+                .help(session.t(.favorite)).accessibilityLabel(session.t(.favorite))
+            } else {
+                heading(.favorites, symbol: "star.fill").padding(.trailing, 5)
+            }
             ForEach(ids.prefix(limit), id: \.self) { id in
                 shortcut(id, pinned: true)
             }
@@ -707,7 +892,7 @@ private struct QuickStrip: View {
                 }.fixedSize()
                 .popover(isPresented: $showOrder) { FavoriteOrder(session: session) }
             }
-            addFavorite(expanded: ids.isEmpty)
+            if !simplified { addFavorite(expanded: ids.isEmpty) }
         }
         .padding(.horizontal, 14)
         .frame(maxHeight: .infinity)
@@ -740,7 +925,7 @@ private struct QuickStrip: View {
             ForEach(session.lastOpenedIDs, id: \.self) { id in
                 shortcut(id, pinned: false)
             }
-            if !session.starterIDs.isEmpty {
+            if !simplified && !session.starterIDs.isEmpty {
                 Spacer(minLength: 2)
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles")
