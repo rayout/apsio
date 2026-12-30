@@ -86,6 +86,16 @@ A board puts a few useful links and apps next to a clock, a month calendar, a no
 | Updates | `Sources/Core/Updates.swift` requests `rayout/apsio/releases/latest` over HTTPS in an ephemeral session. It rejects redirects, drafts, prereleases, malformed tags and any mismatch with the official tag URL. Numeric comparison happens locally. Attempt time, last success, release tag and last seen version live in UserDefaults. |
 | Preferences | UserDefaults stores appearance and shortcut settings separately from the layout. English, German, Russian, and Spanish strings live in `Resources/*.lproj`. User-entered names stay intact when changing languages. |
 
+## Menu bar accessibility (development build)
+
+Apsio exposes one persistent menu extra through AppKit while running, even if its status button has no onscreen position or the user has hidden both icons. A left click or `AXPress` toggles the launcher. A right click, Control-click or `AXShowMenu` opens the same native menu. Its commands are Show Apsio, Settings and Quit. Switching languages updates the existing items.
+
+An Accessibility client can use the following sequence.
+
+1. Find the running app with bundle ID `local.projectresume.launcher`. Read `AXExtrasMenuBar` on its application element, then search that bar’s `AXChildren` for `AXMenuBarItem` with `AXIdentifier` equal to `local.projectresume.launcher.statusItem`. Its subrole is `AXMenuExtra`. A zero or offscreen frame is valid.
+2. The item’s `AXChildren` already contains an `AXMenu`. Check the **item’s** supported actions before requesting a menu. The published 0.8.3 build only advertises `AXPress`. Leave its menu action unavailable.
+3. Dismiss any menu the client is tracking. Call `AXUIElementPerformAction(item, kAXShowMenuAction as CFString)` once. Success acknowledges the request. Apsio presents the menu near the current pointer on its next main-loop turn. It does not activate the launcher, move the pointer, change icon visibility or require its own Accessibility permission. The client needs normal macOS Accessibility access.
+
 ## Performance
 
 - After routing duplicate instances, overlap window setup with discovery. Validate the local catalog cache against the saved layout, bundle identities, system language, format and 8 MiB size limit. A valid preview supplies the grid immediately. It never reconciles the saved layout or seeds history. If the cache is missing or invalid, use the complete scan. Keep cache failures independent of layout writes. Recheck each selected app’s bundle ID and executable before launch.
@@ -141,5 +151,7 @@ On hardware, record the initial Apps and Show Desktop switches in More Gestures.
 23. Run `./test.sh --calendar-window` with the isolated calendar fixture. Cover off, denied, granted, revoked, refresh, long lists, month boundaries and a failed fetch. Include daylight saving time transitions in `./test.sh --features`. On a consenting Mac, manually verify the macOS permission sheet, compare a known event and revoke access in System Settings.
 
 24. Run `./test.sh --search-window` for background startup and keyboard search. Check fast typing, text selection, composition, movement between rows and pages, further editing, Return and Command-Return. Use an isolated catalog and a simulated launch target.
+
+25. Run `./test.sh --status-menu-window` on an idle desktop. The background fixture hides both icons, checks click routing and four languages, opens the menu briefly and cancels it without selecting a command. An already authorized client verifies the external AX tree and calls `AXShowMenu`. Without permission the test reports that the external check was skipped and exercises the local action without prompting.
 
 The Home window test also generates the localized `.build/HomeSite*.jpg` captures. For the localized website gallery and both 40-second films, follow the [capture and export guide](Tools/Film/README.md). To generate the other English screenshots, run `./build.sh --window-tests`, then `open -n -W .build/WindowTests.app --args --site-screens`. The images are written to `.build/Site-*.png`. The static site in `docs/` uses relative URLs and needs no JavaScript build step.

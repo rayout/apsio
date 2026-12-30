@@ -227,6 +227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) var session: Session!
     private(set) var statusItem: NSStatusItem?
     var hasMenuIcon: Bool { statusItem != nil }
+    private lazy var statusMenu = StatusMenuBar(
+        target: self, show: #selector(show), settings: #selector(statusSettings)
+    ) { [weak self] in self?.toggleLauncher() }
     private let shortcut = Shortcut()
     let trackpad = TrackpadMonitor()
     private var gestureCommitted = false
@@ -670,6 +673,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else if statusItem == nil {
             setupStatusItem()
         }
+        statusMenu.connect(to: statusItem)
         if let window, window.isVisible {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.window.isVisible else { return }
@@ -678,31 +682,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
 
-    @objc private func menuClick() {
-        guard let button = statusItem?.button else { return }
-        if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
-            let menu = NSMenu()
-            menu.addItem(withTitle: session.t(.showLauncher), action: #selector(show), keyEquivalent: "").target = self
-            menu.addItem(withTitle: session.t(.settingsMenu), action: #selector(statusSettings), keyEquivalent: ",").target = self
-            menu.addItem(.separator())
-            menu.addItem(withTitle: session.t(.quit), action: #selector(NSApp.terminate(_:)), keyEquivalent: "q").target = NSApp
-            statusItem?.menu = menu
-            button.performClick(nil)
-            statusItem?.menu = nil
-        } else { toggleLauncher() }
-    }
-
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "square.grid.3x3.fill", accessibilityDescription: "Apsio")
         item.button?.toolTip = "Apsio"
-        item.button?.target = self
-        item.button?.action = #selector(menuClick)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
     }
 
     private func setupMenus() {
+        statusMenu.localize(session.strings)
         let bar = NSMenu()
         func menu(_ title: String) -> NSMenu {
             let item = NSMenuItem()

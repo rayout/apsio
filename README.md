@@ -201,11 +201,19 @@ open ./Apsio.app
 
 The default build targets your Mac. To build for both CPU architectures, run `./build.sh --universal`. It writes a ZIP to `.build/distribution/` and prints its SHA-256 checksum.
 
+### Keeping a local signing identity
+
+Builds use ad hoc signing by default. To keep the same signing identity across rebuilds, choose a dedicated code signing identity in your login keychain. Use `security find-identity -p codesigning` to find the certificate’s 40-character fingerprint. Save just that fingerprint on one line in `~/Library/Application Support/ApsioBuild/signing-identity.sha1`. The private key stays in Keychain.
+
+Once that directory exists, the build stops if it cannot use the pinned identity. The app and trackpad helper share the certificate and keep distinct bundle identifiers. Window tests use a separate ad hoc identity. Changing certificates or installing an ad hoc release over a locally signed app can cause macOS to request permissions again. A local certificate does not provide Apple notarization.
+
 ### Disk image
 
 Run `./build.sh --dmg` on macOS to create `Apsio-0.8.3-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
+
+Run `./test.sh --status-menu-window` on an idle Mac to check menu actions with both icons hidden. With existing Accessibility access the test uses a separate client. Otherwise it checks the action inside the test app without requesting permission.
 
 Run `./test.sh --search-window` to check type-to-search, arrow navigation and text editing in a background window with sample applications.
 

@@ -9,7 +9,7 @@
     <key>CFBundleIdentifier</key><string>local.projectresume.launcher</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>ProjectResume.icns</string>
-    <key>CFBundleVersion</key><string>30</string>
+    <key>CFBundleVersion</key><string>31</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Apsio reads events to mark dates and show your agenda in the calendar popover. It never changes your calendars.</string>
     <key>LSUIElement</key><true/>

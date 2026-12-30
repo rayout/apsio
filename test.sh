@@ -39,6 +39,12 @@ if [[ "${1:-}" == "--board-window" ]]; then
     grep -q '^Boards restored OK$' "$log" || { cat "$err" >&2; exit 1; }
     exit 0
 fi
+if [[ "${1:-}" == "--status-menu-window" ]]; then
+    "${compiler[@]}" Tests/StatusMenuClient.swift -o .build/StatusMenuClient
+    ./build.sh --window-tests
+    .build/StatusMenuClient
+    exit 0
+fi
 if [[ "${1:-}" == "--favorites-window" ]]; then
     target=.build/ApsioFocusTarget.app
     mkdir -p "$target/Contents/MacOS"

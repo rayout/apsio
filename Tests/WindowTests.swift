@@ -38,7 +38,7 @@ enum WindowTests {
     static let defaults: UserDefaults = {
         let result = UserDefaults(suiteName: suite)!
         if !restoring { result.set("ru", forKey: "interfaceLanguage") }
-        if arguments.contains("--hidden-check") {
+        if arguments.contains("--hidden-check") || arguments.contains("--status-menu-window") {
             var prefs = Preferences(from: result)
             prefs.desktop.icons = .invisible
             prefs.save(to: result)
@@ -1905,6 +1905,97 @@ enum WindowTests {
         session.cancel()
     }
 
+    @MainActor private final class MenuWitness: NSObject {
+        let menu: NSMenu
+        var opened = 0, closed = 0, commands = 0
+        var drawn = false
+        var movedPointer = false
+        var becameActive = false
+        let start = NSEvent.mouseLocation
+
+        init(_ menu: NSMenu) {
+            self.menu = menu
+            super.init()
+            let nc = NotificationCenter.default
+            nc.addObserver(self, selector: #selector(begin), name: NSMenu.didBeginTrackingNotification, object: menu)
+            nc.addObserver(self, selector: #selector(end), name: NSMenu.didEndTrackingNotification, object: menu)
+            nc.addObserver(self, selector: #selector(command), name: NSMenu.willSendActionNotification, object: menu)
+        }
+
+        @objc private func begin() {
+            opened += 1
+            movedPointer = NSEvent.mouseLocation != start
+            // Cancel our menu from inside AppKit's tracking loop, without a click or Escape.
+            let timer = Timer(timeInterval: 0.08, target: self, selector: #selector(cancel), userInfo: nil, repeats: false)
+            RunLoop.main.add(timer, forMode: .eventTracking)
+            RunLoop.main.add(timer, forMode: .default)
+        }
+        @objc private func cancel() {
+            let frame = menu.accessibilityFrame()
+            drawn = !frame.isEmpty && NSScreen.screens.contains { $0.frame.intersects(frame) } &&
+                    frame.insetBy(dx: -36, dy: -36).contains(start)
+            becameActive = NSApp.isActive
+            movedPointer = movedPointer || NSEvent.mouseLocation != start
+            menu.cancelTrackingWithoutAnimation()
+        }
+        @objc private func end() { closed += 1 }
+        @objc private func command() { commands += 1 }
+    }
+
+    private static func checkStatusMenu(_ delegate: AppDelegate) async throws {
+        let session = delegate.session!
+        func click(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+                               windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+        }
+        try check("Обычный клик переключает окно, правый и Ctrl-клик вызывают меню",
+                  !StatusMenuBar.opensMenu(for: click(.leftMouseUp)) && !StatusMenuBar.opensMenu(for: nil) &&
+                  StatusMenuBar.opensMenu(for: click(.rightMouseUp)) &&
+                  StatusMenuBar.opensMenu(for: click(.leftMouseUp, .control)))
+        guard let bar = NSApp.accessibilityExtrasMenuBar() as? StatusMenuBar,
+              let extra = bar.accessibilityChildren()?.first as? NSAccessibilityElement else {
+            throw Issue("Missing status menu")
+        }
+        let menu = bar.menu
+        let rows = menu.items
+        try check("Без значка и без окна доступно одно меню",
+                  delegate.statusItem == nil && !delegate.window.isVisible && bar.accessibilityChildren()?.count == 1 &&
+                  extra.accessibilityChildren()?.first as? NSMenu === menu && rows.count == 4 && rows[2].isSeparatorItem)
+        for language in [Language.en, .de, .es, .ru] {
+            session.preferences.language = language
+            try check("Пункты меню обновились на месте (\(language.rawValue))",
+                      zip(rows, menu.items).allSatisfy { $0 === $1 } &&
+                      rows.map(\.title) == [session.t(.showLauncher), session.t(.settingsMenu), "", session.t(.quit)])
+        }
+        try check("Команды адресованы Apsio и имеют исходные сочетания",
+                  rows[0].target === delegate && rows[1].target === delegate && rows[3].target === NSApp &&
+                  rows.map(\.keyEquivalent) == ["", ",", "", "q"])
+        // Avoid popping up the test menu during an active click or drag.
+        var still = 0, previous = NSEvent.mouseLocation
+        for _ in 0..<50 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let point = NSEvent.mouseLocation
+            still = point == previous && NSEvent.pressedMouseButtons == 0 ? still + 1 : 0
+            previous = point
+            if still == 7 { break }
+        }
+        guard !NSApp.isActive, still == 7 else { throw Issue("Pointer busy, skipped popup") }
+        let witness = MenuWitness(menu)
+        print("Status menu ready")
+        fflush(stdout)
+        if arguments.contains("--self-check") {
+            try check("Действие показа меню доступно", extra.accessibilityPerformShowMenu())
+        }
+        for _ in 0..<120 where witness.closed == 0 { try? await Task.sleep(nanoseconds: 50_000_000) }
+        try check("Родное меню начало и завершило отслеживание", witness.opened == 1 && witness.closed == 1)
+        try check("Родное меню видно у неподвижного указателя",
+                  witness.drawn && !witness.movedPointer && NSEvent.mouseLocation == witness.start)
+        try check("Пункты не выбраны, окно и значок не появились",
+                  witness.commands == 0 && !delegate.window.isVisible && !NSApp.isActive && !witness.becameActive &&
+                  delegate.statusItem == nil && requests.isEmpty)
+        try check("После закрытия осталось то же меню", extra.accessibilityChildren()?.first as? NSMenu === menu)
+    }
+
     private static func checkSearchKeys(_ window: LauncherWindow) async throws {
         let session = window.session!
         try check("Фоновый запуск не открывает сетку", !window.isVisible && !window.isKeyWindow)
@@ -2534,6 +2625,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--status-menu-window") {
+                try await checkStatusMenu(delegate)
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Status menu OK")
+                exit(0)
+            }
             if arguments.contains("--search-window") {
                 try await checkSearchKeys(window)
                 try FileManager.default.removeItem(at: store.directory)

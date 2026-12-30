@@ -5,6 +5,33 @@ mkdir -p .build
 platform=apple-macosx14.0
 swift=(xcrun swiftc -swift-version 5 -parse-as-library)
 compiler=("${swift[@]}" -target "$(uname -m)-$platform")
+# A local certificate pin survives fresh checkouts and cleaning .build. The
+# private key lives in the login keychain. Never fall back to ad hoc if pinned.
+signing_dir="$HOME/Library/Application Support/ApsioBuild"
+identity=-
+if [[ "${1:-}" != "--window-tests" ]]; then
+    if [[ -d "$signing_dir" ]]; then
+        pin="$signing_dir/signing-identity.sha1"
+        if [[ ! -r "$pin" ]] || ! identity="$(tr '[:lower:]' '[:upper:]' < "$pin")" ||
+           [[ ! "$identity" =~ ^[0-9A-F]{40}$ ]]; then
+            echo "Expected a code signing certificate fingerprint in $pin" >&2
+            exit 1
+        fi
+        # A local signing certificate may be self-signed. Match its full
+        # fingerprint among signing identities with an associated private key.
+        if ! security find-identity -p codesigning | awk -v pin="$identity" '
+            toupper($2) == pin { found = 1 }
+            END { exit !found }
+        '; then
+            echo "Apsio signing identity unavailable. Check your login keychain." >&2
+            exit 1
+        fi
+    elif [[ -f Apsio.app/Contents/MacOS/Apsio ]] &&
+         ! codesign -dv Apsio.app 2>&1 | grep -Fx 'Signature=adhoc' >/dev/null; then
+        echo "Refusing to overwrite an existing signature. Restore the Apsio signing pin." >&2
+        exit 1
+    fi
+fi
 icon=.build/ProjectResume.icns
 if [[ ! -s "$icon" || Tools/Icon.swift -nt "$icon" || Sources/App/Orbit.swift -nt "$icon" ]]; then
     "${compiler[@]}" Sources/Core/{Layout,FolderStyle,Catalog,Preferences}.swift Sources/App/Orbit.swift Tools/Icon.swift -o .build/MakeIcon
@@ -67,9 +94,13 @@ cp LICENSE "$contents/Resources/LICENSE"
 mv -f "$binary" "$contents/MacOS/Apsio"
 mv -f "$reader" "$contents/Helpers/ApsioTrackpad"
 plutil -lint "$contents/Info.plist"
-codesign --force --sign - --timestamp=none --identifier "$id.trackpad" "$contents/Helpers/ApsioTrackpad"
-codesign --force --sign - --timestamp=none "$app"
-codesign --verify --deep --strict "$app"
+codesign --force --sign "$identity" --timestamp=none --identifier "$id.trackpad" "$contents/Helpers/ApsioTrackpad"
+codesign --force --sign "$identity" --timestamp=none "$app"
+codesign --verify --all-architectures --deep --strict "$app"
+if [[ "$identity" != "-" ]]; then
+    codesign --verify --all-architectures --strict -R="identifier \"$id\" and certificate leaf = H\"$identity\"" "$app"
+    codesign --verify --all-architectures --strict -R="identifier \"$id.trackpad\" and certificate leaf = H\"$identity\"" "$contents/Helpers/ApsioTrackpad"
+fi
 echo "$PWD/$app"
 if [[ "${1:-}" == "--universal" || "${1:-}" == "--dmg" ]]; then
     version="$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")"
