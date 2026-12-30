@@ -138,6 +138,7 @@
 "motionOff" = "Aus";
 "motionWindow" = "Fenster einblenden";
 "motionPages" = "Seitenwechsel";
+"motionPagesHint" = "Beim Scrollen gleiten Symbole und Widgets gemeinsam zur Seite.";
 "motionFolders" = "Ordner und Bereiche";
 "motionPanels" = "Einstellungen und Editor";
 "motionReduced" = "„Bewegung reduzieren“ ist in macOS aktiv. Animationen sind pausiert.";

@@ -74,7 +74,7 @@ private struct HomeLayout: SwiftUI.Layout {
         if remaining >= minimumGrid { return (top, remaining, viewport.height) }
         // A short final page may still fit below the widgets. Size its occupied
         // rows to the space left, without making empty slots consume wheel events.
-        // ApplicationGrid divides the proposed height by the configured row count.
+        // GridPage divides the proposed height by the configured row count.
         if occupiedRows > 0, occupiedRows < rows {
             let fitted = (remaining - captionSpace) * CGFloat(rows) / CGFloat(occupiedRows) + captionSpace
             if fitted >= minimumGrid { return (top, min(fitted, viewport.height), viewport.height) }
@@ -106,6 +106,8 @@ struct HomeGrid: View {
     @ObservedObject var cursor: Session.Cursor
     let page: BoardPage
     let pointer: GridPointer
+    let screen: GridScreen
+    let leaving: Bool
     private enum Anchor: Hashable { case top, row(Int) }
 
     var body: some View {
@@ -113,8 +115,8 @@ struct HomeGrid: View {
             let viewport = proxy.frame(in: .named("ApsioGrid"))
             let rows = session.rows
             let minimum = min(session.preferences.showLabels ? 60.0 : 48.0, viewport.height / CGFloat(rows) * 0.8)
-            let occupiedRows = (session.grid.count + session.columns - 1) / session.columns
-            let dividers = session.pageDividers
+            let occupiedRows = (screen.items.count + session.columns - 1) / session.columns
+            let dividers = screen.dividers
             let captionSpace = CGFloat(dividers.count) * GridRows.caption
             let hasGrid = occupiedRows > 0
             ScrollViewReader { reader in
@@ -142,7 +144,7 @@ struct HomeGrid: View {
                         .padding(.top, 3).padding(.bottom, 6)
                         .id(Anchor.top)
                         if hasGrid {
-                            ApplicationGrid(session: session, viewport: viewport)
+                            GridPage(session: session, screen: screen, leaving: leaving, viewport: viewport)
                                 .background {
                                     GeometryReader { grid in
                                         let metrics = GridRows(height: grid.size.height, rows: rows, dividers: dividers)
@@ -160,7 +162,6 @@ struct HomeGrid: View {
                     .pageScrollArea(page.id, in: viewport)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .onChange(of: session.page) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
                 .onChange(of: session.presentation) { _, _ in reader.scrollTo(Anchor.top, anchor: .top) }
                 .onReceive(session.resetViewport) { _ in
                     if pointer.scrollAreas[page.id]?.canScrollUp == true {
@@ -168,10 +169,10 @@ struct HomeGrid: View {
                     }
                 }
                 .onChange(of: session.boardCursor, initial: true) { _, id in
-                    if let id { reader.scrollTo(id) }
+                    if !leaving, let id { reader.scrollTo(id) }
                 }
                 .onChange(of: cursor.id, initial: true) { _, id in
-                    if let id, let index = session.grid.firstIndex(of: id) {
+                    if !leaving, let id, let index = screen.items.firstIndex(of: id) {
                         reader.scrollTo(Anchor.row(index / session.columns))
                     }
                 }

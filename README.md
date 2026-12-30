@@ -162,6 +162,8 @@ In **Settings → Appearance**, turn on **Compact header** to put search and nav
 
 In **Settings → Motion**, pick Auto, Smooth, Quick, or Off. You can control window opening, page turns, folders and sections, and the settings and editor panels separately. Turning motion off keeps your choices. Reduce Motion in macOS pauses all four effects.
 
+With **Page transitions** on, icons, groups and widgets slide together when you scroll, use Page Up or Page Down, or click a page dot. The header and favorites stay in place. Turn this switch off for instant page changes.
+
 ### Updates
 
 In **Settings → Updates**, choose **Check now** or enable automatic checks. By default, Apsio makes no update requests. If enabled, Apsio checks the [latest stable GitHub release](https://github.com/rayout/apsio/releases/latest) once a day while running. The check sends no layout, app list, or user ID. GitHub receives the connection's IP address.

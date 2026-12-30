@@ -104,9 +104,12 @@ An Accessibility client can use the following sequence.
 - Reopening an unchanged start page resets the scroll position and clears any unfinished transition without invalidating the entire grid. Window opacity stays at 1. Only the content layer animates, starting at 84% opacity for 90 ms at default speed. Hiding cancels that animation. Reduce Motion and the window effect switch both suppress it.
 - If macOS activates an existing background window before sending its reopen request, Apsio pairs that activation with the first reopen within 200 ms. The pairing is consumed immediately. Shortcut and menu button presses toggle directly. The window requests keyboard focus on presentation so the first character can start a search.
 - Sessions index available items, parent links, app IDs and folder order in memory. The first search builds case- and diacritic-folded keys. Retain the index when only usage dates change. Rebuild when order, identity or searchable names change. Search results preserve exact, prefix and substring priority.
-- The grid reuses cells across pages. A separate keyboard cursor updates selection and hints. After 15 seconds hidden, image caches are cleared. On a memory warning, a hidden, non-modal window without an active drag can release its view hierarchy. The same window, session and shortcut survive.
+- The grid updates individual cells as the keyboard cursor moves. A page slide keeps only the outgoing and incoming pages mounted. Icons, captions, groups and widgets travel together while the header, shortcut strip and footer stay fixed. Only the settled page publishes drag targets. Page transitions, global motion speed and macOS Reduce Motion apply to the mouse wheel, trackpad, keyboard and page buttons.
+- After 15 seconds hidden, image caches are cleared. On a memory warning, a hidden, non-modal window without an active drag can release its view hierarchy. The same window, session and shortcut survive.
 
 ## Test plan
+
+Run `./test.sh --page-motion-window` for the page slide in an isolated background window. Check both directions between a page with widgets and groups and a plain grid, a second grid, trackpad momentum, fast reversals and the persisted Page transitions switch. The fixture uses local wheel events and test settings.
 
 For the optional trackpad beta, run `./test.sh --trackpad` for hand geometry, raw frame decoding and isolated system preference tests and `./test.sh --trackpad-window` for end-to-end synthetic input through the test helper. Verify the default is off, a second pinch hides the focused launcher, optional spread only hides it while focused, settings give feedback, editors keep their drafts, and disabling or resetting tears down the reader. Window animations follow the Motion settings.
 

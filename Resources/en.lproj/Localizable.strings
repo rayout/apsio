@@ -138,6 +138,7 @@
 "motionOff" = "Off";
 "motionWindow" = "Show window";
 "motionPages" = "Page transitions";
+"motionPagesHint" = "Icons and widgets slide together as you scroll.";
 "motionFolders" = "Folders and sections";
 "motionPanels" = "Settings and editor";
 "motionReduced" = "Reduce Motion is on in macOS. Animations are paused.";

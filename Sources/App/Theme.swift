@@ -7,6 +7,8 @@ extension MotionOptions {
     func animation(_ effect: MotionEffect, reduceMotion: Bool) -> Animation? {
         let seconds = duration(effect, reduceMotion: reduceMotion)
         guard seconds > 0 else { return nil }
+        // Give a full-width slide a readable start, then ease into the next page.
+        if effect == .pages { return .timingCurve(0.24, 0.12, 0.25, 1, duration: seconds) }
         return .timingCurve(0.24, 0.80, 0.28, 1, duration: seconds)
     }
 }

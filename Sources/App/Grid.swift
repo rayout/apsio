@@ -290,82 +290,146 @@ private struct RowCaption: View {
     }
 }
 
-struct ApplicationGrid: View {
-    @ObservedObject var session: Session
-    var viewport: CGRect? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private struct Page: Equatable {
-        let presentation: Int
+/// A page owns its whole scroll surface, including the space above the icons.
+/// Keep its contents stable while the live session is already on the next page.
+struct GridScreen: Equatable, Identifiable {
+    struct ID: Hashable {
         let group: String
         let number: Int
-        let query: String
-        let items: [String]
-        let dividers: [Int: String]
     }
+
+    let id: ID
+    let presentation: Int
+    let query: String
+    let items: [String]
+    let dividers: [Int: String]
+    let home: BoardPage?
+
+    @MainActor init(_ session: Session) {
+        id = ID(group: session.group, number: session.page)
+        presentation = session.presentation
+        query = session.query
+        items = session.grid
+        dividers = session.pageDividers
+        home = session.homePage.flatMap { $0.hasHomeContent ? $0 : nil }
+    }
+}
+
+struct ApplicationGrid: View {
+    @ObservedObject var session: Session
+    let pointer: GridPointer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Turn {
         let id = UUID()
-        let from: Page
+        let from: GridScreen
         let direction: CGFloat
         let scale: CGFloat
         let animation: Animation
     }
 
+    @ViewState private var displayed: GridScreen?
     @ViewState private var turn: Turn?
     @ViewState private var arrived: UUID?
 
     var body: some View {
-        let page = Page(presentation: session.presentation, group: session.group, number: session.page,
-                        query: session.query, items: session.grid, dividers: session.pageDividers)
+        let target = GridScreen(session)
+        // Edits, search and reordering on the same screen update in place.
+        // Keep the old surface mounted only while preparing a different one.
+        let page = displayed.flatMap { $0.id == target.id ? nil : $0 } ?? target
+        let screens = turn.map { [$0.from, page] } ?? [page]
         GeometryReader { proxy in
             let distance = (turn?.direction ?? 0) * proxy.size.width
-            let entering = arrived != turn?.id && turn != nil
+            let entering = turn != nil && arrived != turn?.id
             ZStack {
-                if let turn {
-                    // Keep the outgoing icons visible until the incoming page is in place.
-                    GridPage(session: session, grid: turn.from.items, dividers: turn.from.dividers, leaving: true)
-                        .accessibilityHidden(true).allowsHitTesting(false)
-                        .offset(x: entering ? 0 : -distance)
-                        .opacity(entering || distance != 0 ? 1 : 0)
-                        .onAppear {
-                            withAnimation(turn.animation, completionCriteria: .removed) {
-                                arrived = turn.id
-                            } completion: {
-                                if self.turn?.id == turn.id { self.turn = nil }
-                            }
+                // Stable identity keeps a scrolled page at its current vertical
+                // offset until it has left the viewport, including on reversal.
+                ForEach(screens) { screen in
+                    let leaving = screen.id != page.id
+                    let outside = leaving ? !entering : entering
+                    surface(screen, leaving: leaving)
+                        .accessibilityHidden(leaving)
+                        .transformPreference(PageAreas.self) { if leaving { $0 = [:] } }
+                        #if WINDOW_TESTS
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                            WindowTests.pageLocations[screen.id.number, default: []].append($0)
                         }
-                        .id(turn.id)
+                        #endif
+                        .offset(x: outside ? (leaving ? -distance : distance) : 0)
+                        .scaleEffect(!leaving && entering ? (turn?.scale ?? 1) : 1)
+                        .opacity(outside && distance == 0 ? 0 : 1)
                 }
-                GridPage(session: session, grid: page.items, dividers: page.dividers)
-                    .offset(x: entering ? distance : 0)
-                    .scaleEffect(entering ? (turn?.scale ?? 1) : 1)
-                    .opacity(entering && distance == 0 ? 0 : 1)
             }
             .allowsHitTesting(turn == nil)
-            .preference(key: TileFrames.self, value: turn == nil
-                ? targets(for: page, in: proxy.frame(in: .named("ApsioGrid"))) : [:])
+            .transformPreference(TileFrames.self) { if turn != nil { $0 = [:] } }
         }
         .clipped()
-        .onChange(of: page) { old, new in
-            let next = transition(from: old, to: new)
-            if next != nil || turn != nil { turn = next }
+        .onChange(of: target, initial: true) { old, new in
+            displayed = new
+            if old.id != new.id || turn != nil { turn = transition(from: old, to: new) }
         }
+        .onChange(of: turn?.id) { _, _ in
+            guard let turn else { return }
+            withAnimation(turn.animation, completionCriteria: .removed) {
+                arrived = turn.id
+            } completion: {
+                if self.turn?.id == turn.id { self.turn = nil }
+            }
+        }
+        .onChange(of: reduceMotion) { _, reduced in if reduced { turn = nil } }
+        .onChange(of: session.preferences.motion) { _, _ in turn = nil }
+        .onChange(of: session.modal) { _, modal in if modal { turn = nil } }
         .onReceive(session.resetViewport) { _ in
             if turn != nil { turn = nil }
         }
     }
 
-    // Measure the stable viewport once. A moving tile can otherwise report its
-    // offscreen starting position after a quick reversal.
-    private func targets(for page: Page, in bounds: CGRect) -> [Destination: CGRect] {
+    @ViewBuilder private func surface(_ screen: GridScreen, leaving: Bool) -> some View {
+        if let home = screen.home {
+            HomeGrid(session: session, cursor: session.cursor, page: home, pointer: pointer,
+                     screen: screen, leaving: leaving)
+        } else {
+            GridPage(session: session, screen: screen, leaving: leaving)
+        }
+    }
+
+    private func transition(from old: GridScreen, to new: GridScreen) -> Turn? {
+        let paging = old.id.group == new.id.group
+        guard !session.modal, old.presentation == new.presentation, old.query == new.query, old.id != new.id,
+              let animation = session.preferences.motion.animation(paging ? .pages : .folders, reduceMotion: reduceMotion)
+        else { return nil }
+        if paging {
+            return Turn(from: old, direction: new.id.number > old.id.number ? 1 : -1, scale: 1, animation: animation)
+        }
+        let depth = session.path(to: new.id.group).count - session.path(to: old.id.group).count
+        let scale: CGFloat = depth == 0 ? 1 : (depth > 0 ? 0.94 : 1.05)
+        return Turn(from: old, direction: 0, scale: scale, animation: animation)
+    }
+}
+
+struct GridPage: View {
+    @ObservedObject var session: Session
+    @ObservedObject private var cursor: Session.Cursor
+    let screen: GridScreen
+    let leaving: Bool
+    let viewport: CGRect?
+
+    init(session: Session, screen: GridScreen, leaving: Bool, viewport: CGRect? = nil) {
+        self.session = session
+        self.cursor = session.cursor
+        self.screen = screen
+        self.leaving = leaving
+        self.viewport = viewport
+    }
+
+    private func targets(in bounds: CGRect) -> [Destination: CGRect] {
         let width = bounds.width / CGFloat(session.columns)
-        let rows = GridRows(height: bounds.height, rows: session.rows, dividers: page.dividers)
+        let rows = GridRows(height: bounds.height, rows: session.rows, dividers: screen.dividers)
         var targets: [Destination: CGRect] = [:]
         for index in 0..<session.pageSize {
-            let item = page.items.indices.contains(index) ? page.items[index] : ""
+            let item = screen.items.indices.contains(index) ? screen.items[index] : ""
             let target: Destination = item.isEmpty || Layout.isGap(item)
-                ? .slot(page.number * session.pageSize + index) : .center(item)
+                ? .slot(screen.id.number * session.pageSize + index) : .center(item)
             let frame = CGRect(x: bounds.minX + CGFloat(index % session.columns) * width,
                                y: bounds.minY + rows.top(index / session.columns),
                                width: width, height: rows.height)
@@ -375,37 +439,9 @@ struct ApplicationGrid: View {
         return targets
     }
 
-    private func transition(from old: Page, to new: Page) -> Turn? {
-        let paging = old.group == new.group
-        guard !session.modal, old.presentation == new.presentation, old.query == new.query,
-              !paging || old.number != new.number,
-              let animation = session.preferences.motion.animation(paging ? .pages : .folders, reduceMotion: reduceMotion)
-        else { return nil }
-        if paging {
-            return Turn(from: old, direction: new.number > old.number ? 1 : -1, scale: 1, animation: animation)
-        }
-        let depth = session.path(to: new.group).count - session.path(to: old.group).count
-        let scale: CGFloat = depth == 0 ? 1 : (depth > 0 ? 0.94 : 1.05)
-        return Turn(from: old, direction: 0, scale: scale, animation: animation)
-    }
-}
-
-private struct GridPage: View {
-    @ObservedObject var session: Session
-    @ObservedObject private var cursor: Session.Cursor
-    let grid: [String]
-    let dividers: [Int: String]
-    let leaving: Bool
-
-    init(session: Session, grid: [String], dividers: [Int: String], leaving: Bool = false) {
-        self.session = session
-        self.cursor = session.cursor
-        self.grid = grid
-        self.dividers = dividers
-        self.leaving = leaving
-    }
-
     var body: some View {
+        let grid = screen.items
+        let dividers = screen.dividers
         GeometryReader { proxy in
             let cell = proxy.size.width / CGFloat(session.columns)
             let rows = GridRows(height: proxy.size.height, rows: session.rows, dividers: dividers)
@@ -434,6 +470,7 @@ private struct GridPage: View {
                     }.allowsHitTesting(false)
                 }
             }
+            .preference(key: TileFrames.self, value: leaving ? [:] : targets(in: proxy.frame(in: .named("ApsioGrid"))))
         }
     }
 

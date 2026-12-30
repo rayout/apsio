@@ -25,11 +25,7 @@ struct LauncherView: View {
                     BoardView(session: session)
                     BoardFooter(session: session).frame(height: compact ? 42 : 55)
                 } else {
-                    if session.hasHomeContent, let home = session.homePage {
-                        HomeGrid(session: session, cursor: session.cursor, page: home, pointer: sessionPointer)
-                    } else {
-                        ApplicationGrid(session: session)
-                    }
+                    ApplicationGrid(session: session, pointer: sessionPointer)
                     footer.frame(height: compact ? 42 : 55)
                 }
             }

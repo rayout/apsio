@@ -285,11 +285,23 @@ struct SettingsView: View {
             divider
             ForEach(MotionEffect.allCases, id: \.self) { effect in
                 HStack {
-                    rowTitle(effect.title, effect.symbol)
+                    VStack(alignment: .leading, spacing: 3) {
+                        rowTitle(effect.title, effect.symbol)
+                        if effect == .pages {
+                            Text(session.t(.motionPagesHint))
+                                .font(.callout).foregroundStyle(Theme.muted).padding(.leading, 28)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer()
                     Toggle(session.t(effect.title), isOn: $session.preferences.motion[effect])
                         .toggleStyle(.switch).labelsHidden()
                         .accessibilityLabel(session.t(effect.title))
+                        #if WINDOW_TESTS
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                            if effect == .pages { WindowTests.pageMotionSwitch = $0 }
+                        }
+                        #endif
                 }
                 .disabled(session.preferences.motion.speed == .off || reduceMotion)
             }

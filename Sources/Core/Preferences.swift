@@ -263,7 +263,7 @@ enum Phrase: String, CaseIterable {
     case dockChanged, dockFailure, dockRelogin, dockReplaced, dockRestored
     case compactHeader, compactHeaderHint
     case motion, motionSpeed, motionAuto, motionSmooth, motionQuick, motionOff
-    case motionWindow, motionPages, motionFolders, motionPanels, motionReduced
+    case motionWindow, motionPages, motionPagesHint, motionFolders, motionPanels, motionReduced
     case updates, automaticChecks, updateHint, checkNow, checking, updateAvailable
     case upToDate, checkFailed, checkLimited, lastChecked, openRelease, checkPrompt, whatsNew, noReleaseNotes
     case shortcutBusy, shortcutSystem, shortcutReserved, manualShortcut, modifierHint, lime

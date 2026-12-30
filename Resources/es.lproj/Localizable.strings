@@ -138,6 +138,7 @@
 "motionOff" = "Sin animación";
 "motionWindow" = "Mostrar la ventana";
 "motionPages" = "Pasar de página";
+"motionPagesHint" = "Los iconos y widgets se deslizan juntos al pasar de página.";
 "motionFolders" = "Carpetas y secciones";
 "motionPanels" = "Ajustes y editor";
 "motionReduced" = "Reducir movimiento está activado en macOS. Las animaciones están en pausa.";

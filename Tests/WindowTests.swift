@@ -97,6 +97,8 @@ enum WindowTests {
     static var requests: [URL] = []
     static var quickBars: [Phrase: CGRect] = [:]
     static var quickButtons: [String: CGRect] = [:]
+    static var pageLocations: [Int: [CGRect]] = [:]
+    static var pageMotionSwitch = CGRect.zero
     static var folderButtons: [Int: CGRect] = [:]
     static var calendarFrame: CGRect?
     static var calendarStart: Date?
@@ -983,6 +985,143 @@ enum WindowTests {
         event.inertia = momentum
         event.precise = !phase.isEmpty || !momentum.isEmpty
         window.sendEvent(event)
+    }
+
+    private static func checkPageMotion(_ window: LauncherWindow, pageDown: () -> Void) async throws {
+        let session = window.session!
+        NSApp.setActivationPolicy(.prohibited)
+        window.ignoresMouseEvents = true
+        window.alphaValue = 0
+        window.orderBack(nil)
+        session.preferences.compactHeader = true
+        session.preferences.desktop.rows = 3
+        session.preferences.desktop.columns = 5
+        session.preferences.motion.speed = .smooth
+        guard var book = session.homeState?.book, let app = catalog.first, session.pageCount >= 3 else {
+            throw Issue("Недостаточно страниц для теста")
+        }
+        var home = BoardPage(widgets: [.note])
+        home.note = "Страница с виджетом"
+        home.groups = [BoardGroup(name: "Студия", items: [BoardItem(target: .app(BoardApp(app)))])]
+        book.pages = [home]
+        session.applyHome(book)
+        await settle()
+        try checkWheelPhases()
+        let grid = session.grid
+        guard let cell = grid.first, let origin = window.pointer.frames[.center(cell)],
+              let bounds = pageLocations[0]?.last, let group = home.groups.first?.id else {
+            throw Issue("Нет начальной сетки")
+        }
+        let groupFrame = window.pointer.frames[.homeGroup(group)]
+        let search = window.pointer.searchFrame
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        try check("Начальная страница с виджетом и группой", session.page == 0 && groupFrame != nil &&
+                  window.pointer.scrollAreas[home.id]?.canScrollDown == false)
+        func verifyTurn(_ from: Int, _ to: Int, animated: Bool, file: String) async throws {
+            guard let first = session.grid.first else { throw Issue("Нет значков на странице") }
+            await waitForWindow { pageLocations[to]?.isEmpty == false }
+            let moving = animated && !reduced
+            let blocked = window.pointer.frames[.center(first)] == nil
+            try? await Task.sleep(nanoseconds: 75_000_000)
+            try snapshot(window, file)
+            await waitForWindow { window.pointer.frames[.center(first)] != nil }
+            let offsets = (pageLocations[to] ?? []).map { ($0.minX - bounds.minX) / bounds.width }
+            let sign: CGFloat = to > from ? 1 : -1
+            print("Page \(from) → \(to)", offsets.map { Int($0 * 100) }, "blocked", blocked)
+            try check("Страница \(from) → \(to) · направление и режим",
+                      session.page == to && blocked == moving &&
+                      (offsets.contains { $0 * sign > 0.05 } == moving) &&
+                      abs(offsets.last ?? 1) < 0.01)
+            try check("Страница \(to) · совпадают цели значков, шапка на месте",
+                      window.pointer.searchFrame == search && session.grid.allSatisfy {
+                          window.pointer.frames[.center($0)] != nil
+                      } && (window.pointer.frames[.homeGroup(group)] != nil) == (to == 0))
+            pageLocations.removeAll()
+        }
+        pageLocations.removeAll()
+        wheel(window, -1)
+        try await verifyTurn(0, 1, animated: true, file: "TurnWidgets")
+        wheel(window, 0, x: -40, phase: .began)
+        wheel(window, 0, x: -85, momentum: .changed)
+        try await verifyTurn(1, 2, animated: true, file: "TurnPlain")
+        wheel(window, 0, x: 43, phase: .began)
+        try await verifyTurn(2, 1, animated: true, file: "TurnBack")
+        wheel(window, 46, phase: .began)
+        try await verifyTurn(1, 0, animated: true, file: "TurnHome")
+        try check("Группа и значки вернулись в исходные позиции",
+                  window.pointer.frames[.center(cell)] == origin && window.pointer.frames[.homeGroup(group)] == groupFrame)
+        for _ in 0..<3 {
+            wheel(window, -36, phase: .began)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            wheel(window, 36, phase: .began)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        await settle()
+        try check("Разворот свайпа оставил одну рабочую страницу", session.page == 0 &&
+                  window.pointer.frames[.center(cell)] == origin && window.pointer.scrollAreas.count == 1)
+        pageLocations.removeAll()
+        pageDown()
+        try await verifyTurn(0, 1, animated: true, file: "TurnKey")
+        guard let dot = window.pointer.frames[.page(0)] else { throw Issue("Нет кнопки первой страницы") }
+        try await click(dot.midX, dot.midY, in: window)
+        try check("Точка возвращает к виджетам с правильной стороны",
+                  session.page == 0 && window.pointer.frames[.center(cell)] == origin &&
+                  (pageLocations[0]?.contains { $0.minX < bounds.minX - 1 } == true) == !reduced)
+        var tall = BoardPage(widgets: [.clock, .note])
+        tall.groups = (0..<5).map { BoardGroup(name: "Группа \($0)", items: [BoardItem(target: .app(BoardApp(app)))]) }
+        book.pages = [tall, home]
+        session.applyHome(book)
+        await settle()
+        try check("Длинная страница начинается сверху", window.pointer.scrollAreas[tall.id]?.canScrollDown == true)
+        pageLocations.removeAll()
+        wheel(window, -80)
+        await waitForWindow { window.pointer.scrollAreas[tall.id]?.canScrollDown == false }
+        try check("Прокрутка внутри длинной страницы сохраняет номер и не запускает слайд",
+                  session.page == 0 && window.pointer.scrollAreas[tall.id]?.canScrollUp == true &&
+                  window.pointer.scrollAreas[tall.id]?.canScrollDown == false && pageLocations[1] == nil)
+        wheel(window, -1)
+        await settle()
+        try check("На границе листаются две страницы с виджетами",
+                  session.page == 1 && window.pointer.scrollAreas[tall.id] == nil &&
+                  window.pointer.scrollAreas[home.id]?.canScrollUp == false &&
+                  (pageLocations[1]?.contains { $0.minX > bounds.minX + 1 } == true) == !reduced)
+        pageLocations.removeAll()
+        session.reset()
+        await settle()
+        try check("Повторный показ возвращает к началу без обратной анимации", session.page == 0 &&
+                  window.pointer.scrollAreas[tall.id]?.canScrollUp == false &&
+                  pageLocations[0]?.allSatisfy { abs($0.minX - bounds.minX) < 1 } == true)
+        book.pages = [home]
+        session.applyHome(book)
+        session.pane = .motion
+        session.toggleSettings()
+        await settle()
+        try snapshot(window, "TurnSettings")
+        if !reduced {
+            try check("Найден переключатель перелистывания", !pageMotionSwitch.isEmpty)
+            try await click(pageMotionSwitch.midX, pageMotionSwitch.midY, in: window)
+            try check("Переключатель отключил только страницы и сохранился",
+                      !Preferences(from: defaults).motion[.pages] && session.preferences.motion[.folders] &&
+                      session.preferences.motion[.panels] && session.preferences.motion[.window])
+        }
+        session.toggleSettings()
+        await settle()
+        pageLocations.removeAll()
+        wheel(window, -1)
+        try await verifyTurn(0, 1, animated: false, file: "TurnDisabled")
+        session.preferences.motion[.pages] = true
+        session.preferences.motion.speed = .off
+        wheel(window, 32, phase: .began)
+        try await verifyTurn(1, 0, animated: false, file: "TurnOff")
+        try check("Переходы не меняют раскладку и ничего не запускают", session.grid == grid && requests.isEmpty)
+        session.preferences.motion.speed = .automatic
+        await settle()
+        pageDown()
+        guard let item = session.grid.compactMap({ session.apps[$0] }).first else { throw Issue("Нет приложения") }
+        await waitForWindow { window.pointer.frames[.center(item.id)] != nil }
+        guard let frame = window.pointer.frames[.center(item.id)] else { throw Issue("Нет цели для клика") }
+        try await click(frame.midX, frame.midY, in: window)
+        try check("После анимации клик попадает ровно в выбранное приложение", requests == [item.url])
     }
 
     private static func checkWheelPhases() throws {
@@ -2625,6 +2764,13 @@ enum WindowTests {
         var status: Int32 = 0
         do {
             await settle()
+            if arguments.contains("--page-motion-window") {
+                try await checkPageMotion(window) { key(kVK_PageDown, "\u{f72d}") }
+                try FileManager.default.removeItem(at: store.directory)
+                defaults.removePersistentDomain(forName: suite)
+                print("Page motion OK")
+                exit(0)
+            }
             if arguments.contains("--status-menu-window") {
                 try await checkStatusMenu(delegate)
                 try FileManager.default.removeItem(at: store.directory)
