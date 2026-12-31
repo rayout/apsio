@@ -1,4 +1,4 @@
-# Apsio 0.8.3
+# Apsio 0.9.0
 
 Apsio is for people who remember where they put an app. Its main view is a grid of Mac applications. Opening an app takes a click or Return. The window hides on success. A missing app leaves the grid open with a message and a way to refresh.
 
@@ -8,6 +8,7 @@ Apsio is for people who remember where they put an app. Its main view is a grid 
 - Rarely Used offers non-destructive suggestions based on the later of the last successful Apsio launch and the macOS last-used timestamp. The oldest eligible apps appear first. Exclude unknown dates, running apps, favorites, manual folders and recent additions. Thresholds are 30, 60 and 90 days.
 - New Apps uses a 7, 14 or 30 day window. The first scan uses the directory-added date with creation date as a fallback. Later scans identify new bundles by first discovery. Same-ID moves and updates preserve dates. System apps and manually hidden items are excluded.
 - Search includes applications, folders, Rarely Used and links on visible pages. For queries of two or more characters, try the same physical keys in Russian and English. Rank literal names and prefixes first, then corrected names and prefixes, then other substrings. List each target once. Only show the alternative spelling when it explains the selection. Keep the query and system input source unchanged. Command-Return reveals the selected item in context.
+- Within each match tier, prefer frequently used apps. Use the highest available count from macOS, the current session's estimate and the optional Home launch history. These sources overlap. Equal counts retain localized catalog order. A background scan can refine the default result while a user navigating the list keeps their selection. The same order applies when picking apps for groups. Search adds no persistent usage history and never rearranges Home.
 - Typing from the grid places the caret after the typed text. The first result is already selected. With the caret at the end, Right advances and Left goes back through the results. Left at the first result edits the query. Preserve text selection, composition and native word movement. Further typing keeps the query and selects its new first match.
 - Clicking the search field keeps horizontal arrows in the editor, including when it was already focused or is empty. Up and Down resume result navigation. Escape clears the query and ends this mode.
 - By default Standard and Compact share a full-width Home strip with a central divider and visible Favorites and Recents labels. Simplified layouts center only populated sections with a star and a history icon. Only show the divider when both sections are present. The Favorites button, Home Add menu and app context menu can pin an app. Focus search immediately, let Return pin the first match and Escape cancel. Pinning preserves app order and never launches the app. Respect layout lock and expose overflow through a menu.
@@ -106,14 +107,14 @@ A board puts a few useful links and apps next to a clock, a month calendar, a no
 | Updates | `Sources/Core/Updates.swift` requests `rayout/apsio/releases/latest` over HTTPS in an ephemeral session. It rejects redirects, drafts, prereleases, malformed tags and any mismatch with the official tag URL. Numeric comparison happens locally. Attempt time, last success, release tag and last seen version live in UserDefaults. |
 | Preferences | UserDefaults stores appearance and shortcut settings separately from the layout. English, German, Russian, and Spanish strings live in `Resources/*.lproj`. User-entered names stay intact when changing languages. |
 
-## Menu bar accessibility (development build)
+## Menu bar accessibility
 
 Apsio exposes one persistent menu extra through AppKit while running, even if its status button has no onscreen position or the user has hidden both icons. A left click or `AXPress` toggles the launcher. A right click, Control-click or `AXShowMenu` opens the same native menu. Its commands are Show Apsio, Settings and Quit. Switching languages updates the existing items.
 
 An Accessibility client can use the following sequence.
 
 1. Find the running app with bundle ID `local.projectresume.launcher`. Read `AXExtrasMenuBar` on its application element, then search that bar’s `AXChildren` for `AXMenuBarItem` with `AXIdentifier` equal to `local.projectresume.launcher.statusItem`. Its subrole is `AXMenuExtra`. A zero or offscreen frame is valid.
-2. The item’s `AXChildren` already contains an `AXMenu`. Check the **item’s** supported actions before requesting a menu. The published 0.8.3 build only advertises `AXPress`. Leave its menu action unavailable.
+2. The item’s `AXChildren` already contains an `AXMenu`. Check the **item’s** supported actions before requesting a menu. Version 0.8.3 only advertises `AXPress`. Leave its menu action unavailable.
 3. Dismiss any menu the client is tracking. Call `AXUIElementPerformAction(item, kAXShowMenuAction as CFString)` once. Success acknowledges the request. Apsio presents the menu near the current pointer on its next main-loop turn. It does not activate the launcher, move the pointer, change icon visibility or require its own Accessibility permission. The client needs normal macOS Accessibility access.
 
 ## Performance
@@ -123,7 +124,7 @@ An Accessibility client can use the following sequence.
 - Hide the launcher as soon as an app or document request is dispatched. A new presentation accepts another launch immediately. A successful response updates history once using the request time. If the current request fails, return to its original search with an error. A late reply cannot close a new window, clear an editor or cancel a newer request.
 - A fresh visit to an unchanged start page resets the scroll position and clears any unfinished transition without invalidating the entire grid. Window opacity stays at 1. Only the content layer animates, starting at 84% opacity for 90 ms at default speed. Hiding cancels that animation. Reduce Motion and the window effect switch both suppress it.
 - If macOS activates an existing background window before sending its reopen request, Apsio pairs that activation with the first reopen within 200 ms. The pairing is consumed immediately. Shortcut and menu button presses toggle directly. The window requests keyboard focus on presentation so the first character can start a search.
-- Sessions index available items, parent links, app IDs and folder order in memory. The first search builds case- and diacritic-folded keys. Retain the index when only usage dates change. Rebuild when order, identity or searchable names change. Search results preserve exact, prefix and substring priority.
+- Sessions index available items, parent links, app IDs and folder order in memory. The first search builds case- and diacritic-folded keys. Read usage counts with last-used dates during the catalog scan. A change to frequency updates only the traversal order. Rebuild text keys when catalog order, identity or searchable names change. Search results preserve exact, prefix and substring priority.
 - The grid updates individual cells as the keyboard cursor moves. A page slide keeps only the outgoing and incoming pages mounted. Icons, captions, groups and widgets travel together while the header, shortcut strip and footer stay fixed. Only the settled page publishes drag targets. Page transitions, global motion speed and macOS Reduce Motion apply to the mouse wheel, trackpad, keyboard and page buttons.
 - After 15 seconds hidden, image caches are cleared. On a memory warning, a hidden, non-modal window without an active drag can release its view hierarchy. The same window, session and shortcut survive.
 

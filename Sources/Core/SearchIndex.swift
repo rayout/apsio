@@ -142,9 +142,22 @@ final class SearchIndex {
     }
 
     private let entries: [Entry]
+    private var order: [Int]
 
-    init(_ apps: [Installed], aliases: [String: [String]] = [:]) {
+    init(_ apps: [Installed], aliases: [String: [String]] = [:],
+         frequency: (Installed) -> Int = { $0.useCount }) {
         entries = apps.map { Entry($0, aliases: aliases[$0.id] ?? []) }
+        order = Self.ranked(apps.map(frequency))
+    }
+
+    // Visit apps in frequency order once per query. Each match tier retains
+    // that order, with the original localized catalog order breaking ties.
+    private static func ranked(_ counts: [Int]) -> [Int] {
+        counts.indices.sorted { counts[$0] > counts[$1] }
+    }
+
+    func updateFrequency(_ frequency: (String) -> Int) {
+        order = Self.ranked(entries.map { frequency($0.id) })
     }
 
     static let commonNames: [String: [String]] = [
@@ -201,7 +214,8 @@ final class SearchIndex {
             }
             result.corrected.insert(id)
         }
-        for entry in entries {
+        for index in order {
+            let entry = entries[index]
             add(entry.id, entry.rank(term, english: english, identifier: identifier)) {
                 entry.rank($0, english: $0, identifier: nil)
             }

@@ -2,7 +2,7 @@
 
 A native macOS app launcher with a customizable grid, nested folders, keyboard shortcuts and an optional four-finger trackpad gesture.
 
-[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.8.3) · [Русский](README.ru.md)
+[Website](https://rayout.github.io/apsio/) · [Download for Mac](https://github.com/rayout/apsio/releases/tag/v0.9.0) · [Русский](README.ru.md)
 
 ![Apsio on macOS with a custom Everyday page and a Studio folder](docs/assets/grid.jpg)
 
@@ -11,12 +11,12 @@ A native macOS app launcher with a customizable grid, nested folders, keyboard s
 Apsio runs on Apple silicon and Intel Macs with macOS 14 Sonoma or later. Both downloads contain the same app.
 
 1. If Apsio is running, bring its window to the front and press **⌘Q**.
-2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.8.3/Apsio-0.8.3-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.8.3/Apsio-0.8.3-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
+2. Open the [DMG](https://github.com/rayout/apsio/releases/download/v0.9.0/Apsio-0.9.0-universal.dmg) or extract the [ZIP](https://github.com/rayout/apsio/releases/download/v0.9.0/Apsio-0.9.0-universal.zip). Drag **Apsio** to **Applications**. If you used the DMG, eject it.
 3. Double-click **Apsio** in **Applications**. Click the nine dots in the menu bar to show or hide the grid.
 
 ### If macOS can’t verify Apsio
 
-This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.8.3). **If macOS reports damage or malware, stop and leave the app closed.**
+This build is ad hoc signed and hasn’t been notarized by Apple. Follow these steps only if you trust your copy and downloaded it from the [official Apsio release](https://github.com/rayout/apsio/releases/tag/v0.9.0). **If macOS reports damage or malware, stop and leave the app closed.**
 
 1. Try to open Apsio from **Applications**, then dismiss the verification alert.
 2. Go to **System Settings → Privacy & Security**. Scroll to **Security** and find **Apsio**.
@@ -69,6 +69,8 @@ To pair a profile with a Focus, enable its **Shortcuts link**, then copy the lin
 ### Search and Recents
 
 Start typing to select the first match. At the end of the query, **→** selects the next match and **←** goes back. From the first match, **←** moves the caret into the text. Press **Return** to open the selected result.
+
+Among equally good matches, apps you use more often come first. If you open Calendar more often than Calculator, type **ca** and press **Return** to open Calendar. Exact names and aliases still take priority. This works even with manual Home order. Apsio reads usage counts from macOS when available and remembers successful opens in memory during the session.
 
 Click the search field to edit the query. **←** and **→** then move the caret, even at the end of the text. Use **↑** or **↓** to return to the results, or **Esc** to clear the search.
 
@@ -124,7 +126,7 @@ Choose a period in **Settings → Grid → Home order** or **Home → ••• 
 
 - While enabled, Apsio counts successful app opens through the launcher, including search, shortcuts and opening documents. Failed launches, websites and launches outside Apsio don’t count.
 - Home uses the previous 7, 14 or 30 days each time it opens. The manual order breaks ties. If labels are on, the count appears below the app name.
-- Only top-level app slots on Home change. Folders, empty spaces, favorites and groups stay put. Switch to **Manual** to see your saved positions, rearrange apps and stop counting new launches.
+- Only top-level app slots on Home change. Folders, empty spaces, favorites and groups stay put. Switch to **Manual** to see your saved positions, rearrange apps and stop saving new launch times for Home.
 
 ## Optional boards
 
@@ -240,7 +242,7 @@ Once that directory exists, the build stops if it cannot use the pinned identity
 
 ### Disk image
 
-Run `./build.sh --dmg` on macOS to create `Apsio-0.8.3-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. This local build is ad hoc signed. A DMG alone does not provide Developer ID signing or Apple notarization.
+Run `./build.sh --dmg` on macOS to create `Apsio-0.9.0-universal.dmg` in the project folder and a ZIP of the same bundle in `.build/distribution/`. Packaging needs Python 3 with pip and installs the pinned packaging tools into `.build/dmg-python` on first use. Open the image, drag Apsio to Applications and eject the volume. The public download uses ad hoc signing. Local builds use your pinned identity if configured. A DMG alone does not provide Developer ID signing or Apple notarization.
 
 ## Tests
 

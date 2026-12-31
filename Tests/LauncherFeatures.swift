@@ -2,7 +2,97 @@ import Foundation
 import os
 
 extension CoreTests {
+    private static func checkSearchFrequency(in directory: URL) async throws {
+        func fixture(_ name: String, _ uses: Int = 0) -> Installed {
+            var app = Installed(url: directory.appendingPathComponent(name + ".app"),
+                                bundle: "mock.\(name)", name: name)
+            app.useCount = uses
+            return app
+        }
+        let tea = fixture("MattCha", 3), chat = fixture("Mattermost", 42)
+        let exact = fixture("Mat"), alias = fixture("Chat"), substring = fixture("Format", 500)
+        let matches = SearchIndex([tea, chat, exact, alias, substring], aliases: [alias.id: ["mat"]])
+        let result = matches.results(for: "MaT", folders: ["Materials"], label: { $0 },
+                                     websites: [.init(id: "site", title: "Math", host: "example.org")])
+        try check("Частота меняет порядок только внутри одного уровня совпадений",
+                  result.ids == [exact.id, alias.id, chat.id, tea.id, "Materials", "site", substring.id])
+        let store = Store(directory: directory)
+        var prefs = Preferences()
+        prefs.language = .en
+        prefs.showRecents = false
+        var succeeded = false
+        var requests: [String] = []
+        let empty = [fixture("MattCha"), fixture("Mattermost")]
+        let s = Session(store: store, catalog: empty, preferences: prefs) { item, done in
+            requests.append(item.id)
+            done(succeeded)
+        }
+        let original = try Data(contentsOf: store.file)
+        let home = s.items
+        s.query = "mat"
+        let index = s.appIndex
+        try check("При равной частоте сохраняется порядок каталога", s.items == [tea.id, chat.id])
+        s.activate(chat.id)
+        s.query = "ma"
+        try check("Отказ запуска не повышает результат", s.selection == tea.id)
+        succeeded = true
+        s.activate(chat.id)
+        s.query = "mat"
+        try check("Успешное открытие учитывается и без Spotlight в ручном режиме",
+                  s.items == [chat.id, tea.id] && s.selection == chat.id && s.launchCount(chat.id) == 0 &&
+                  s.lastOpenedIDs.isEmpty && index === s.appIndex)
+        s.query = ""
+        try check("Частота поиска не меняет порядок Главной", s.items == home && !s.homeSorted &&
+                  (try Data(contentsOf: store.file)) == original)
+
+        let warm = Session(store: store, catalog: empty, preferences: prefs,
+                           previewLayout: try store.readLayout()) { item, done in
+            requests.append(item.id)
+            done(true)
+        }
+        warm.query = " Mat "
+        let warmIndex = warm.appIndex
+        try check("Счётчик поиска из памяти не попадает в хранилище", warm.selection == tea.id)
+        warm.rescan = { [tea, chat] in [tea, chat] }
+        warm.refreshIfNeeded(now: .distantFuture)
+        await warm.scanTask?.value
+        try check("После проверки кэша Mat выделяет Mattermost без перестроения ключей",
+                  warm.items == [chat.id, tea.id] && warm.selection == chat.id && warmIndex === warm.appIndex)
+        try check("В выборе приложений для группы действует тот же порядок",
+                  warm.boardApps(matching: "Mat").map(\.id) == [chat.id, tea.id])
+        warm.query = "ьфе"
+        try check("Исправление раскладки учитывает частоту и сохраняет подсказку",
+                  warm.selection == chat.id && warm.keyboardMatch(for: chat.id)?.text == "mat")
+        warm.query = "mat"
+        warm.navigate(1)
+        let frequentTea = fixture("MattCha", 80)
+        warm.rescan = { [frequentTea, chat] in [frequentTea, chat] }
+        warm.refreshIfNeeded(now: .distantFuture)
+        await warm.scanTask?.value
+        try check("Фоновый пересчёт не перехватывает выбор стрелками",
+                  warm.selection == tea.id && warm.items == [chat.id, tea.id])
+        warm.query = "matt"
+        try check("Следующий запрос видит новую частоту даже при обратном порядке",
+                  warm.selection == tea.id && warm.items == [tea.id, chat.id] && warmIndex === warm.appIndex)
+        warm.query = "Mattermost"
+        warm.activate(warm.selection)
+        try check("Точный запрос открывает только нужное приложение", requests == [chat.id, chat.id, chat.id])
+
+        var dates = AppDates(store: store)
+        dates.opened(chat, at: Date(), count: true)
+        prefs.popularityDays = 7
+        let ranked = Session(store: store, catalog: empty, preferences: prefs) { _, _ in }
+        ranked.query = "mat"
+        try check("Если системных данных нет, доступна сохранённая частота Главной",
+                  ranked.selection == chat.id)
+        ranked.preferences.popularityDays = 0
+        ranked.query = "matt"
+        try check("Ручной режим не использует отключённый счётчик Главной",
+                  ranked.selection == tea.id)
+    }
+
     static func launcherFeatures(in directory: URL) async throws {
+        try await checkSearchFrequency(in: directory.appendingPathComponent("search-frequency"))
         let store = Store(directory: directory)
         func app(_ name: String, _ ru: String? = nil, root: String = "/Applications") -> Installed {
             Installed(url: URL(fileURLWithPath: "\(root)/\(name).app"), bundle: "mock.\(name)",

@@ -9,6 +9,8 @@ struct Installed: Identifiable, Equatable, Sendable {
     var names: [String: String]
     var added: Date?
     var lastUsed: Date?
+    // macOS may omit this value. Never persist it in the layout or catalog cache.
+    var useCount: Int = 0
     let id: String
     let englishName: String
 
@@ -98,6 +100,7 @@ enum Catalog {
     private static let languages = Language.allCases.filter { $0 != .system }.map {
         ($0, Locale.Language(identifier: $0.rawValue))
     }
+    private static let usageKeys = [kMDItemLastUsedDate as String, "kMDItemUseCount"] as CFArray
 
     private static func inspect(_ candidate: URL, systemLanguage: Language) -> Installed? {
         let fm = FileManager.default
@@ -114,7 +117,9 @@ enum Catalog {
         let dates = try? candidate.resourceValues(forKeys: [.addedToDirectoryDateKey, .creationDateKey])
         app.added = dates?.addedToDirectoryDate ?? dates?.creationDate
         if let item = MDItemCreateWithURL(nil, url as CFURL) {
-            app.lastUsed = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date
+            let metadata = MDItemCopyAttributes(item, usageKeys) as? [String: Any]
+            app.lastUsed = metadata?[kMDItemLastUsedDate as String] as? Date
+            app.useCount = max(0, (metadata?["kMDItemUseCount"] as? NSNumber)?.intValue ?? 0)
         }
         if #available(macOS 15.4, *) {
             for (language, locale) in languages {

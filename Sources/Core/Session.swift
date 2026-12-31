@@ -179,6 +179,7 @@ final class Session: ObservableObject {
             if rankedHome != nil {
                 rankedHome = nil
                 popularityCounts = [:]
+                searchOrderDirty = true
                 contentVersion &+= 1
                 rebuildGridProjection()
             }
@@ -194,6 +195,7 @@ final class Session: ObservableObject {
         var order = candidates.sorted { $0.1 > $1.1 }.makeIterator()
         rankedHome = home.map { id in apps[id] == nil ? id : (order.next()?.0 ?? id) }
         popularityCounts = counts
+        searchOrderDirty = true
         rebuildGridProjection()
         contentVersion &+= 1
     }
@@ -244,6 +246,7 @@ final class Session: ObservableObject {
             if current { self.pendingLaunch = nil }
             defer { if current { self.applyDeferredProfile() } }
             if success {
+                self.recordSearchUse(app)
                 self.dates.opened(app, at: request.started, count: countLaunch && self.preferences.rankByLaunches, now: Date())
                 self.rebuildSections()
             }
@@ -508,6 +511,23 @@ final class Session: ObservableObject {
     private var parents: [String: String] = [:]
     private var cachedFolders: [String]?
     private var searchIndex: SearchIndex?
+    // Per installed copy, in memory only. Manual Home order still records no launch history.
+    private var searchUses: [String: Int] = [:]
+    private var searchOrderDirty = false
+
+    private func recordSearchUse(_ app: Installed) {
+        guard apps[app.id]?.bundle == app.bundle else { return }
+        // Start from the request's snapshot. A newer Spotlight scan may
+        // already include this launch, so the estimate is a lower bound.
+        let uses = max(app.useCount, searchUses[app.id] ?? 0)
+        if uses < Int.max { searchUses[app.id] = uses + 1 }
+        searchOrderDirty = true
+    }
+
+    private func searchFrequency(_ app: Installed) -> Int {
+        max(app.useCount, searchUses[app.id] ?? 0, popularityCounts[app.bundle] ?? 0)
+    }
+
     var folders: [String] {
         if let cachedFolders { return cachedFolders }
         let ids = layout.titles.keys.map { ($0, pathTitle($0)) }.sorted {
@@ -563,9 +583,16 @@ final class Session: ObservableObject {
     }
 
     var appIndex: SearchIndex {
-        if let searchIndex { return searchIndex }
-        let index = SearchIndex(sorted, aliases: layout.aliases ?? [:])
+        if let searchIndex {
+            if searchOrderDirty {
+                searchIndex.updateFrequency { apps[$0].map(searchFrequency) ?? 0 }
+                searchOrderDirty = false
+            }
+            return searchIndex
+        }
+        let index = SearchIndex(sorted, aliases: layout.aliases ?? [:], frequency: searchFrequency)
         searchIndex = index
+        searchOrderDirty = false
         return index
     }
 
@@ -660,19 +687,20 @@ final class Session: ObservableObject {
 
     @discardableResult
     private func setCatalog(_ localized: [Installed]) -> Bool {
-        // A Spotlight date change does not change searchable text, identity
-        // or ranking. Keep the existing index and the current search results.
+        // Usage metadata can change without invalidating the folded text keys.
         let changed = !sorted.elementsEqual(localized, by: { $0.hasSameSearchKeys(as: $1) })
         if changed || group == Self.recent || group == Self.suggestions {
             objectWillChange.send()
             contentVersion &+= 1
         }
-        sorted = localized
-        apps = Dictionary(uniqueKeysWithValues: localized.lazy.map { ($0.id, $0) })
+        let updated = Dictionary(uniqueKeysWithValues: localized.lazy.map { ($0.id, $0) })
         if changed {
             allIDs = localized.map(\.id)
             searchIndex = nil
+            searchUses = searchUses.filter { apps[$0.key]?.bundle == updated[$0.key]?.bundle }
         }
+        sorted = localized
+        apps = updated
         return changed
     }
 
@@ -684,7 +712,7 @@ final class Session: ObservableObject {
 
     private func applyCatalog(_ localized: [Installed], preservingContext: Bool, reloadLayout: Bool) {
         let before = layout
-        let previousSelection = selection
+        var previousSelection = selection
         // The preview already loaded and validated the layout. With identical
         // membership even its first verification can skip a second disk read.
         let firstScan = lastScan == .distantPast
@@ -695,6 +723,8 @@ final class Session: ObservableObject {
             if firstScan { dates.observe(sorted, now: lastScan) }
             rebuildSections()
         } else {
+            let frequencyChanged = !sorted.elementsEqual(localized, by: { $0.useCount == $1.useCount })
+            if frequencyChanged { searchOrderDirty = true }
             let searchChanged = setCatalog(localized)
             if needsLayout {
                 do {
@@ -714,7 +744,20 @@ final class Session: ObservableObject {
             }
             dates.observe(sorted, now: lastScan)
             rebuildSections()
-            if searchChanged || needsLayout { updateSearchResults() }
+            // A fast first query can precede the scan of the cached catalog.
+            // Refresh the default choice, but never move a user's selection.
+            let rerank = frequencyChanged && (firstScan || !searchChanged) && searching && page == 0 &&
+                previousSelection == searchResults.ids.first && marked.isEmpty && !modal
+            if searchChanged || needsLayout || rerank {
+                let oldIDs = searchResults.ids
+                updateSearchResults()
+                if rerank && searchResults.ids != oldIDs {
+                    objectWillChange.send()
+                    contentVersion &+= 1
+                    previousSelection = searchResults.ids.first
+                    selection = previousSelection
+                }
+            }
             if searchChanged && !locked { catalogCache?.save(sorted) }
         }
         if !catalogView && layout.contents[group] == nil { group = Layout.home }

@@ -2303,6 +2303,26 @@ enum WindowTests {
         let target = session.apps[hits[session.pageSize - 1]]?.url
         press(kVK_Return, "\r")
         try check("Return запускает только выбранное приложение", target.map { requests == [$0] } == true)
+
+        var tea = Installed(url: store.directory.appendingPathComponent("MattCha.app"),
+                            bundle: "local.tests.tea", name: "MattCha")
+        var chat = Installed(url: store.directory.appendingPathComponent("Mattermost.app"),
+                             bundle: "local.tests.chat", name: "Mattermost")
+        tea.useCount = 3
+        chat.useCount = 42
+        session.load([tea, chat])
+        window.makeFirstResponder(nil)
+        window.orderBack(nil)
+        await settle()
+        press(kVK_ANSI_M, "m")
+        press(kVK_ANSI_A, "a")
+        press(kVK_ANSI_T, "t")
+        _ = try await editor()
+        try check("Быстрый ввод mat выбирает более частое приложение",
+                  session.query == "mat" && session.grid == [chat.id, tea.id] && session.selection == chat.id)
+        press(kVK_Return, "\r")
+        try check("Return после mat отправляет ровно один запрос Mattermost",
+                  requests.count == 2 && requests.last == chat.url)
     }
 
     private static func checkFeatures(_ delegate: AppDelegate, key: (Int, String, Bool) -> Void) async throws {
