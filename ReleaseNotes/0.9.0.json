@@ -1,0 +1,25 @@
+{
+  "version": "0.9.0",
+  "highlights": {
+    "en": [
+      "When apps match equally well, the ones you open most come first.",
+      "Save separate layouts for work and home, then switch profiles from the ••• menu.",
+      "Place a calendar, a note or free disk space right in the app grid."
+    ],
+    "ru": [
+      "При равных совпадениях поиск ставит выше приложения, которые вы открываете чаще.",
+      "Сохраните раскладки для работы и дома. Переключайте профили в меню •••.",
+      "Добавьте в сетку календарь, заметку или виджет свободного места на диске."
+    ],
+    "de": [
+      "Bei gleich guten Treffern stehen häufig genutzte Apps ganz oben.",
+      "Speichere Layouts für Arbeit und Freizeit und wechsle die Profile im Menü •••.",
+      "Platziere Kalender, Notizen oder die Anzeige für freien Speicher direkt im App-Raster."
+    ],
+    "es": [
+      "A igual coincidencia, las apps que más usas aparecen primero.",
+      "Guarda diseños para el trabajo y para casa. Cambia de perfil desde el menú •••.",
+      "Añade un calendario, una nota o el espacio libre en disco a la cuadrícula de apps."
+    ]
+  }
+}
